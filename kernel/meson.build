@@ -69,6 +69,7 @@ kernel_sources = files(
   'src/cpu/tsc.c',
 
   'src/dev/acpi/acpi.c',
+  'src/dev/acpi/pm_timer.c',
   'src/dev/acpi/uacpi_kernel_api.c',
 
   'src/dev/block/ahci/controller.c',
@@ -93,15 +94,10 @@ kernel_sources = files(
   'src/dev/ps2/mouse.c',
   'src/dev/ps2/ps2.c',
 
-  'src/dev/usb/xhci/controller.c',
-  'src/dev/usb/xhci/device.c',
-  'src/dev/usb/xhci/ring.c',
-
   'src/dev/cmos.c',
   'src/dev/hpet.c',
   'src/dev/pci.c',
   'src/dev/pit.c',
-  'src/dev/pvclock.c',
   'src/dev/serial.c',
   'src/dev/virtio.c',
 

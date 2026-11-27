@@ -69,17 +69,40 @@ struct virtio_blk_device {
 
 static dev_t virtio_blk_device_minor;
 
+static void virtio_blk_irq_handler(struct registers* r, void* arg) {
+    (void) r;
+
+    struct virtio_blk_device* device = arg;
+    struct virtio_queue* queue = &device->vio_dev->queues[0];
+
+    spinlock_acquire(&queue->lock);
+
+    while (queue->last_used != queue->used->index) {
+        uint16_t index = queue->last_used++ % queue->size;
+        uint16_t desc0 = queue->used->ring[index].id;
+
+        scheduler_wakeup(device->queue_waiters[desc0], 0);
+        device->queue_waiters[desc0] = NULL;
+        semaphore_signal(&device->queue_semaphore);
+
+        virtio_queue_free_descriptor(queue, desc0);
+    }
+
+    spinlock_release(&queue->lock);
+}
+
 static int virtio_blk_rw(struct virtio_blk_device* device, uint64_t lba, size_t size, uintptr_t paddr, bool write) {
     semaphore_wait(&device->queue_semaphore);
 
     struct virtio_queue* queue = &device->vio_dev->queues[0];
-    spinlock_acquire(&queue->lock);
+
+    bool int_state = spinlock_acquire_irqsave(&queue->lock);
 
     uint16_t desc0 = virtio_queue_alloc_descriptor(queue);
     uint16_t desc1 = virtio_queue_alloc_descriptor(queue);
     uint16_t desc2 = virtio_queue_alloc_descriptor(queue);
     if (desc0 == VIRTIO_INVALID_QUEUE_DESCRIPTOR || desc1 == VIRTIO_INVALID_QUEUE_DESCRIPTOR || desc2 == VIRTIO_INVALID_QUEUE_DESCRIPTOR) {
-        spinlock_release(&queue->lock);
+        spinlock_release_irqsave(&queue->lock, int_state);
         return -ENOMEM;
     }
 
@@ -111,9 +134,9 @@ static int virtio_blk_rw(struct virtio_blk_device* device, uint64_t lba, size_t 
     device->queue_waiters[desc0] = this_cpu()->scheduler.current_thread;
     virtio_queue_insert(queue, desc0);
 
-    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, true);
+    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, false);
 
-    spinlock_release(&queue->lock);
+    spinlock_release_irqsave(&queue->lock, int_state);
     virtio_queue_notify(queue);
 
     scheduler_yield();
@@ -129,12 +152,13 @@ static int virtio_blk_flush(struct virtio_blk_device* device) {
     semaphore_wait(&device->queue_semaphore);
 
     struct virtio_queue* queue = &device->vio_dev->queues[0];
-    spinlock_acquire(&queue->lock);
+
+    bool int_state = spinlock_acquire_irqsave(&queue->lock);
 
     uint16_t desc0 = virtio_queue_alloc_descriptor(queue);
     uint16_t desc1 = virtio_queue_alloc_descriptor(queue);
     if (desc0 == VIRTIO_INVALID_QUEUE_DESCRIPTOR || desc1 == VIRTIO_INVALID_QUEUE_DESCRIPTOR) {
-        spinlock_release(&queue->lock);
+        spinlock_release_irqsave(&queue->lock, int_state);
         return -ENOMEM;
     }
 
@@ -158,9 +182,9 @@ static int virtio_blk_flush(struct virtio_blk_device* device) {
     device->queue_waiters[desc0] = this_cpu()->scheduler.current_thread;
     virtio_queue_insert(queue, desc0);
 
-    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, true);
+    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, false);
 
-    spinlock_release(&queue->lock);
+    spinlock_release_irqsave(&queue->lock, int_state);
     virtio_queue_notify(queue);
 
     scheduler_yield();
@@ -205,28 +229,6 @@ static ssize_t virtio_blk_cmd_handler(struct block_device* block_device, block_c
     return block_count;
 }
 
-static void virtio_blk_irq_handler(struct registers* r, void* ctx) {
-    (void) r;
-
-    struct virtio_blk_device* device = ctx;
-    struct virtio_queue* queue = &device->vio_dev->queues[0];
-
-    bool int_state = spinlock_acquire_irqsave(&queue->lock);
-
-    while (queue->last_used != queue->used->index) {
-        uint16_t index = queue->last_used++ % queue->size;
-        uint16_t desc0 = queue->used->ring[index].id;
-
-        scheduler_wakeup(device->queue_waiters[desc0], 0);
-        device->queue_waiters[desc0] = NULL;
-        semaphore_signal(&device->queue_semaphore);
-
-        virtio_queue_free_descriptor(queue, desc0);
-    }
-
-    spinlock_release_irqsave(&queue->lock, int_state);
-}
-
 void virtio_blk_init(struct virtio_device* vio_dev) {
     mmio_write8(&vio_dev->common_config->status, mmio_read8(&vio_dev->common_config->status) | VIRTIO_STATUS_DRIVER);
 
@@ -246,7 +248,7 @@ void virtio_blk_init(struct virtio_device* vio_dev) {
         return;
     }
 
-    struct virtio_blk_config* blk_config = vio_dev->device_config;
+    volatile struct virtio_blk_config* blk_config = vio_dev->device_config;
 
     size_t block_count = mmio_read64(&blk_config->capacity);
     size_t block_size = (features & VIRTIO_BLK_F_BLOCK_SIZE) ? mmio_read32(&blk_config->block_size) : 512;

@@ -1,6 +1,7 @@
 #ifndef _KERNEL_SYS_FUTEX_H
 #define _KERNEL_SYS_FUTEX_H
 
+#include <mem/vmm.h>
 #include <stdint.h>
 #include <sys/timer.h>
 #include <utils/wait_queue.h>
@@ -10,8 +11,8 @@ struct futex {
     int waiters;
 };
 
-int futex_wait(uintptr_t futex_paddr, uint32_t* addr, uint32_t value, const struct timespec* timeout);
-int futex_wake(uintptr_t futex_paddr);
+int futex_wait(uint32_t* addr, uint32_t value, const struct timespec* timeout);
+int futex_wake(uint32_t* addr);
 void futex_init(void);
 
 #endif /* _KERNEL_SYS_FUTEX_H */

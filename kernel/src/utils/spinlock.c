@@ -1,47 +1,33 @@
 #include <cpu/asm.h>
-#include <stddef.h>
-#include <utils/log.h>
 #include <utils/spinlock.h>
 
 void spinlock_acquire(spinlock_t* lock) {
-    volatile size_t deadlock_counter = 0;
-
     for (;;) {
-        while (atomic_load_explicit(lock, memory_order_relaxed)) {
-            if (++deadlock_counter > 100000000) {
-                kpanic(NULL, true, "deadlock");
-            }
-
-            pause();
+        if (!atomic_exchange_explicit(lock, 1, memory_order_acquire)) {
+            return;
         }
 
-        if (spinlock_test_and_acquire(lock)) {
-            return;
+        while (atomic_load_explicit(lock, memory_order_relaxed)) {
+            pause();
         }
     }
 }
 
 bool spinlock_acquire_irqsave(spinlock_t* lock) {
-    bool int_state = get_interrupt_state();
-
-    cli();
+    bool int_state = disable_interrupts();
     spinlock_acquire(lock);
-
     return int_state;
 }
 
 void spinlock_release(spinlock_t* lock) {
-    atomic_store_explicit(lock, false, memory_order_release);
+    atomic_store_explicit(lock, 0, memory_order_release);
 }
 
 void spinlock_release_irqsave(spinlock_t* lock, bool int_state) {
     spinlock_release(lock);
-
-    if (int_state) {
-        sti();
-    }
+    restore_interrupts(int_state);
 }
 
 bool spinlock_test_and_acquire(spinlock_t* lock) {
-    return !atomic_exchange_explicit(lock, true, memory_order_acquire);
+    return atomic_load_explicit(lock, memory_order_relaxed);
 }

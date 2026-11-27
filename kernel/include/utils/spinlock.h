@@ -3,12 +3,13 @@
 
 #include <stdatomic.h>
 
-typedef atomic_bool spinlock_t;
+typedef atomic_uint spinlock_t;
 
-#define spinlock_init(lock) \
-    do { \
-        atomic_init(lock, false); \
-    } while (0);
+static_assert(sizeof(spinlock_t) == 4);
+
+#define spinlock_init(lock) do { \
+    *(lock) = 0; \
+} while (0); \
 
 void spinlock_acquire(spinlock_t* lock);
 bool spinlock_acquire_irqsave(spinlock_t* lock);

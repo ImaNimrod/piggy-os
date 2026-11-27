@@ -16,11 +16,13 @@ void sys_futex(struct registers* r) {
     uint32_t value = r->rdx;
     const struct timespec* timeout = (const struct timespec*) r->r10;
 
-    struct thread* current_thread = this_cpu()->scheduler.current_thread;
-    struct process* current_process = current_thread->process;
-
     if (!IS_USER_ADDRESS(addr)) {
         r->rax = -EFAULT;
+        return;
+    }
+
+    if ((uintptr_t) addr % sizeof(*addr)) {
+        r->rax = -EINVAL;
         return;
     }
 
@@ -38,20 +40,12 @@ void sys_futex(struct registers* r) {
         }
     }
 
-    page_size_t unused;
-
-    uintptr_t paddr = pagemap_get_mapping(current_process->vmm_context->pagemap, (uintptr_t) addr, &unused);
-    if (paddr == 0) {
-        r->rax = -EINVAL;
-        return;
-    }
-
     switch (op) {
         case FUTEX_WAIT:
-            r->rax = futex_wait(paddr, addr, value, timeout ? &ktimeout : NULL);
+            r->rax = futex_wait(addr, value, timeout ? &ktimeout : NULL);
             break;
         case FUTEX_WAKE:
-            r->rax = futex_wake(paddr);
+            r->rax = futex_wake(addr);
             break;
         default:
             r->rax = -ENOSYS;

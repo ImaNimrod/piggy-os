@@ -15,8 +15,8 @@
 #include <utils/vector.h>
 #include <utils/wait_queue.h>
 
-#define KERNEL_STACK_SIZE   0x4000
-#define USER_STACK_SIZE     0x20000
+#define KERNEL_STACK_SIZE   0x2000
+#define USER_STACK_SIZE     0x10000
 
 #define INTERPRETER_LOAD_BASE 0x40000000
 
@@ -29,7 +29,8 @@
 #define THREAD_FLAG_USER                (1 << 0)
 #define THREAD_FLAG_INTERRUPTABLE       (1 << 1)
 #define THREAD_FLAG_RETURN_SIGNAL_MASK  (1 << 2)
-#define THREAD_FLAG_SHOULD_EXIT         (1 << 3)
+#define THREAD_FLAG_PREEMPTED           (1 << 3)
+#define THREAD_FLAG_SHOULD_EXIT         (1 << 4)
 
 typedef enum {
     PROCESS_STATE_RUNNING,
@@ -41,6 +42,7 @@ typedef enum {
     THREAD_STATE_READY,
     THREAD_STATE_RUNNING,
     THREAD_STATE_WAITING,
+    THREAD_STATE_ZOMBIE,
 } thread_state_t;
 
 struct cpu_local;
@@ -69,8 +71,6 @@ struct thread {
     sigset_t return_signal_mask;
     stack_t signal_stack;
     spinlock_t signal_lock;
-
-    struct timespec time_used;
 
     struct registers* usercopy_registers;
 
@@ -112,6 +112,7 @@ struct process {
 
     vector_t* threads;
     spinlock_t thread_list_lock;
+    atomic_size_t running_thread_count;
 
     struct file_descriptor fds[PROCESS_FD_COUNT];
     mutex_t fd_mutex;
@@ -129,8 +130,6 @@ struct process {
 
     struct sigaction signal_actions[NSIG - 1];
     spinlock_t signal_actions_lock;
-
-    struct timespec time_used;
 
     // for global process list
     struct process* prev;

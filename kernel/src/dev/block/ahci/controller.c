@@ -29,7 +29,7 @@ static void enumerate_ports(struct ahci_controller* controller) {
             continue;
         }
 
-        struct hba_port* hba_port = &controller->hba_registers->ports[i];
+        volatile struct hba_port* hba_port = &controller->hba_registers->ports[i];
         ahci_device_try_init(controller, i, hba_port);
     }
 }
@@ -38,18 +38,23 @@ static void ahci_irq_handler(struct registers* r, void* arg) {
     (void) r;
 
     struct ahci_controller* controller = arg;
-    struct hba_registers* hba_registers = controller->hba_registers;
+    volatile struct hba_registers* hba_registers = controller->hba_registers;
 
     uint32_t is = mmio_read32(&hba_registers->is);
-    for (uint8_t i = 0; i < controller->port_count; i++) {
-        if (is & (1 << i)) {
-            struct ahci_device* device = *vector_get(controller->devices, i);
-            if (likely(device != NULL)) {
-                ahci_device_irq_handler(device);
-            }
+    if (!is) {
+        return;
+    }
 
-            mmio_write32(&hba_registers->is, mmio_read32(&hba_registers->is) | (1 << i));
+    while (is) {
+        int i = __builtin_ctz(is);
+        is &= ~(1 << i);
+
+        struct ahci_device* device = *vector_get(controller->devices, i);
+        if (likely(device != NULL)) {
+            ahci_device_irq_handler(device);
         }
+
+        mmio_write32(&hba_registers->is, (1 << i));
     }
 }
 

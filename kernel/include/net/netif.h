@@ -35,11 +35,13 @@ struct packet {
     size_t offset;
 };
 
+struct thread;
+
 struct netif {
     char name[IFNAMSIZ];
     netif_type_t type;
 
-    short flags;
+    atomic_short flags;
     uint16_t mtu;
     uint32_t index;
 
@@ -51,15 +53,17 @@ struct netif {
 
     void* device;
 
+    struct thread* rx_thread;
+
     bool (*alloc_packet)(struct netif*, struct packet*, size_t);
     void (*free_packet)(struct netif*, struct packet*);
-    bool (*send_packet)(struct netif*, struct packet*, mac_address_t*, ethertype_t);
-    void (*update_flags)(struct netif*, uint16_t);
+    bool (*send_packet)(struct netif*, struct packet*, mac_address_t, ethertype_t);
 
     struct netif* next;
 };
 
 extern char hostname[HOST_NAME_MAX];
+extern spinlock_t hostname_lock;
 extern int netif_count;
 extern struct netif* netif_list;
 extern spinlock_t netif_list_lock;

@@ -17,19 +17,23 @@
 #define IOAPIC_REG_ARB_ID       0x02
 #define IOAPIC_REG_RENTRY_BASE  0x10
 
-#define IOAPIC_POLARITY_ACTIVE_HIGH 0
-#define IOAPIC_POLARITY_ACTIVE_LOW  1
-
-#define IOAPIC_TRIGGER_MODE_EDGE    0
-#define IOAPIC_TRIGGER_MODE_LEVEL   1
-
 #define PIC1_COMMAND_PORT       0x20
 #define PIC1_DATA_PORT          0x21
 #define PIC2_COMMAND_PORT       0xa0
 #define PIC2_DATA_PORT          0xa1
 
+enum {
+    POLARITY_ACTIVE_HIGH = 0,
+    POLARITY_ACTIVE_LOW = 1,
+};
+
+enum {
+    TRIGGER_MODE_EDGE = 0,
+    TRIGGER_MODE_LEVEL = 1,
+};
+
 struct ioapic {
-    uintptr_t base;
+    uintptr_t base_addr;
     uint32_t gsi_base;
     uint8_t max_rentry;
     struct ioapic* next;
@@ -61,35 +65,29 @@ struct isa_iso {
 static struct ioapic* ioapic_list;
 static struct isa_iso isa_isos[ISA_IRQ_NUM];
 
-static inline uint32_t ioapic_read(uintptr_t base, uint32_t reg) {
-    mmio_write32((void*) (base + IOREGSEL), reg);
-    mfence();
-    return mmio_read32((void*) (base + IOREGWIN));
+static inline uint32_t ioapic_read(uintptr_t base_addr, uint32_t reg) {
+    mmio_write32((void*) (base_addr + IOREGSEL), reg);
+    return mmio_read32((void*) (base_addr + IOREGWIN));
 }
 
-static inline void ioapic_write(uintptr_t base, uint32_t reg, uint32_t value) {
-    mmio_write32((void*) (base + IOREGSEL), reg);
-    mmio_write32((void*) (base + IOREGWIN), value);
-    mfence();
+static inline void ioapic_write(uintptr_t base_addr, uint32_t reg, uint32_t value) {
+    mmio_write32((void*) (base_addr + IOREGSEL), reg);
+    mmio_write32((void*) (base_addr + IOREGWIN), value);
 }
 
-static inline uint64_t ioapic_read64(uintptr_t base, uint32_t reg) {
-    mmio_write32((void*) (base + IOREGSEL), reg);
-    mfence();
-    uint64_t value = mmio_read32((void*) (base + IOREGWIN));
-    mmio_write32((void*) (base + IOREGSEL), reg + 1);
-    mfence();
-    value |= ((uint64_t) mmio_read32((void*) (base + IOREGWIN))) << 32;
+static inline uint64_t ioapic_read64(uintptr_t base_addr, uint32_t reg) {
+    mmio_write32((void*) (base_addr + IOREGSEL), reg);
+    uint64_t value = mmio_read32((void*) (base_addr + IOREGWIN));
+    mmio_write32((void*) (base_addr + IOREGSEL), reg + 1);
+    value |= ((uint64_t) mmio_read32((void*) (base_addr + IOREGWIN))) << 32;
     return value;
 }
 
-static inline void ioapic_write64(uintptr_t base, uint32_t reg, uint64_t value) {
-    mmio_write32((void*) (base + IOREGSEL), reg);
-    mmio_write32((void*) (base + IOREGWIN), (uint32_t) value);
-    mfence();
-    mmio_write32((void*) (base + IOREGSEL), reg + 1);
-    mmio_write32((void*) (base + IOREGWIN), (uint32_t) (value >> 32));
-    mfence();
+static inline void ioapic_write64(uintptr_t base_addr, uint32_t reg, uint64_t value) {
+    mmio_write32((void*) (base_addr + IOREGSEL), reg);
+    mmio_write32((void*) (base_addr + IOREGWIN), (uint32_t) value);
+    mmio_write32((void*) (base_addr + IOREGSEL), reg + 1);
+    mmio_write32((void*) (base_addr + IOREGWIN), (uint32_t) (value >> 32));
 }
 
 static struct ioapic* get_ioapic_for_irq(uint8_t irq) {
@@ -119,23 +117,23 @@ static void legacy_pic_disable(void) {
 }
 
 static void parse_ioapic_entry(struct acpi_madt_ioapic* ioapic_entry) {
-    uintptr_t vaddr = ioapic_entry->address + HIGH_VMA;
+    uintptr_t base_addr = ioapic_entry->address + HIGH_VMA;
 
-    pagemap_map(kernel_pagemap, vaddr, ioapic_entry->address,
+    pagemap_map(kernel_pagemap, base_addr, ioapic_entry->address,
             PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, PAGE_SIZE_4KB);
 
     struct ioapic* ioapic = kmalloc(sizeof(struct ioapic));
     if (unlikely(!ioapic)) {
         kpanic(NULL, false, "failed to allocate memory for ioapic");
     }
-    ioapic->base = vaddr;
+    ioapic->base_addr = base_addr;
     ioapic->gsi_base = ioapic_entry->gsi_base;
-    ioapic->max_rentry = (ioapic_read(vaddr, IOAPIC_REG_VERSION) >> 16) & 0xff;
+    ioapic->max_rentry = (ioapic_read(base_addr, IOAPIC_REG_VERSION) >> 16) & 0xff;
 
     for (uint8_t i = 0; i < ioapic->max_rentry; i++) {
-        union ioapic_rentry rentry = { .raw = ioapic_read64(vaddr, IOAPIC_REG_RENTRY_BASE + (i * 2)) };
+        union ioapic_rentry rentry = { .raw = ioapic_read64(base_addr, IOAPIC_REG_RENTRY_BASE + (i * 2)) };
         rentry.mask = true;
-        ioapic_write64(vaddr, IOAPIC_REG_RENTRY_BASE + (i * 2), rentry.raw);
+        ioapic_write64(base_addr, IOAPIC_REG_RENTRY_BASE + (i * 2), rentry.raw);
     }
 
     SLIST_PUSH_FRONT(ioapic_list, ioapic, next);
@@ -158,18 +156,18 @@ static void parse_iso_entry(struct acpi_madt_interrupt_source_override* iso_entr
 
     uint8_t polarity_flags = iso_entry->flags & ACPI_MADT_POLARITY_MASK;
     if (polarity_flags == ACPI_MADT_POLARITY_CONFORMING || polarity_flags == ACPI_MADT_POLARITY_ACTIVE_HIGH) {
-        polarity = IOAPIC_POLARITY_ACTIVE_HIGH;
+        polarity = POLARITY_ACTIVE_HIGH;
     } else if (polarity_flags == ACPI_MADT_POLARITY_ACTIVE_LOW) {
-        polarity = IOAPIC_POLARITY_ACTIVE_LOW;
+        polarity = POLARITY_ACTIVE_LOW;
     } else {
         kpanic(NULL, false, "invalid polarity flags in interrupt source override");
     }
 
     uint8_t trigger_mode_flags = iso_entry->flags & ACPI_MADT_TRIGGERING_MASK;
     if (trigger_mode_flags == ACPI_MADT_TRIGGERING_CONFORMING || trigger_mode_flags == ACPI_MADT_TRIGGERING_EDGE) {
-        trigger_mode = IOAPIC_TRIGGER_MODE_EDGE;
+        trigger_mode = TRIGGER_MODE_EDGE;
     } else if (trigger_mode_flags == ACPI_MADT_TRIGGERING_LEVEL) {
-        trigger_mode = IOAPIC_TRIGGER_MODE_LEVEL;
+        trigger_mode = TRIGGER_MODE_LEVEL;
     } else {
         kpanic(NULL, false, "invalid trigger mode flags in interrupt source override");
     }
@@ -197,8 +195,8 @@ static uacpi_iteration_decision parse_madt(void* user, struct acpi_entry_hdr* en
 
 bool ioapic_redirect_irq(uint8_t irq, uint8_t vector) {
     uint32_t gsi = irq; 
-    int polarity = IOAPIC_POLARITY_ACTIVE_HIGH;
-    int trigger_mode = IOAPIC_TRIGGER_MODE_EDGE;
+    int polarity = POLARITY_ACTIVE_HIGH;
+    int trigger_mode = TRIGGER_MODE_EDGE;
 
     if (irq < ISA_IRQ_NUM && isa_isos[irq].init) {
         gsi = isa_isos[irq].gsi;
@@ -211,14 +209,14 @@ bool ioapic_redirect_irq(uint8_t irq, uint8_t vector) {
         return false;
     }
 
-    union ioapic_rentry rentry = { .raw = ioapic_read64(ioapic->base, IOAPIC_REG_RENTRY_BASE + (gsi * 2)) };
+    union ioapic_rentry rentry = { .raw = ioapic_read64(ioapic->base_addr, IOAPIC_REG_RENTRY_BASE + (gsi * 2)) };
     rentry.vector = vector;
     rentry.delivery_mode = 0;
     rentry.destination_mode = 0;
     rentry.polarity = polarity;
     rentry.trigger_mode = trigger_mode;
 
-    ioapic_write64(ioapic->base, IOAPIC_REG_RENTRY_BASE + (gsi * 2), rentry.raw);
+    ioapic_write64(ioapic->base_addr, IOAPIC_REG_RENTRY_BASE + (gsi * 2), rentry.raw);
     return true;
 }
 
@@ -233,10 +231,10 @@ bool ioapic_set_irq_mask(uint8_t irq, bool mask) {
         return false;
     }
 
-    union ioapic_rentry rentry = { .raw = ioapic_read64(ioapic->base, IOAPIC_REG_RENTRY_BASE + (gsi * 2)) };
+    union ioapic_rentry rentry = { .raw = ioapic_read64(ioapic->base_addr, IOAPIC_REG_RENTRY_BASE + (gsi * 2)) };
     rentry.mask = mask & 0x01;
 
-    ioapic_write64(ioapic->base, IOAPIC_REG_RENTRY_BASE + (gsi * 2), rentry.raw);
+    ioapic_write64(ioapic->base_addr, IOAPIC_REG_RENTRY_BASE + (gsi * 2), rentry.raw);
     return true;
 }
 

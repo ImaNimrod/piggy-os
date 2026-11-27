@@ -67,13 +67,13 @@ void klog(const char* fmt, ...) {
 }
 
 [[noreturn]] void kpanic(struct registers* r, bool stack_trace, const char* fmt, ...) {
-    cli();
+    disable_interrupts();
     spinlock_acquire(&panic_lock);
 
     spinlock_release(&print_lock);
     spinlock_acquire(&print_lock);
 
-    smp_halt_other_cpus();
+    cpu_halt_all();
 
     printf("\n\n==================================| KERNEL PANIC |=============================================\nCPU #%zu panicked due to reason: ", (cpu_count > 1 ? this_cpu()->cpu_number : 0));
 

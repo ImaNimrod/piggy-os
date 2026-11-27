@@ -2,7 +2,6 @@
 #include <cpu/ioapic.h>
 #include <cpu/lapic.h>
 #include <cpu/smp.h>
-#include <dev/hpet.h>
 #include <mem/paging.h>
 #include <uacpi/acpi.h>
 #include <uacpi/tables.h>
@@ -31,33 +30,42 @@
 #define LAPIC_LVT_DELIVERY_NMI  (4 << 8)
 #define LAPIC_LVT_MASK          (1 << 16)
 
+#define LAPIC_CALIBRATION_RUNS  5
+#define LAPIC_CALIBRATION_MS    5
+
+static uintptr_t lapic_base_addr;
+static bool use_x2apic;
+
 static inline uint32_t lapic_read(uint32_t reg) {
     if (use_x2apic) {
         return rdmsr(0x800 + (reg >> 4));
     }
 
-    return mmio_read32((void*) (bsp_lapic_addr + HIGH_VMA + reg));
+    return mmio_read32((void*) (lapic_base_addr + HIGH_VMA + reg));
 }
 
 static inline void lapic_write(uint32_t reg, uint32_t value) {
     if (use_x2apic) {
+        mfence();
+        lfence();
         wrmsr(0x800 + (reg >> 4), value);
         return;
     }
 
-    mmio_write32((void*) (bsp_lapic_addr + HIGH_VMA + reg), value);
-    mfence();
+    mmio_write32((void*) (lapic_base_addr + HIGH_VMA + reg), value);
 }
 
-static void lapic_timer_calibrate(void) {
-    lapic_write(LAPIC_REG_TIMER_DIV, 3);
+static uint32_t lapic_timer_calibrate(uint32_t ms) {
     lapic_write(LAPIC_REG_TIMER_INITCNT, 0xffffffff);
 
-    timer_wait_ns(MS_TO_NS(1));
+    timer_wait_ns(MS_TO_NS(ms));
 
-    uint32_t count = lapic_timer_stop();
+    uint32_t ticks = 0xffffffff - lapic_read(LAPIC_REG_TIMER_CURCNT);
 
-    this_cpu()->lapic_ticks_per_ms = 0xffffffff - count;
+    lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_LVT_MASK);
+    lapic_write(LAPIC_REG_TIMER_INITCNT, 0);
+
+    return ticks;
 }
 
 static uacpi_iteration_decision parse_madt(void* user, struct acpi_entry_hdr* entry) {
@@ -119,29 +127,43 @@ void lapic_send_ipi(uint32_t lapic_id, uint8_t vector) {
     if (use_x2apic) {
         wrmsr(0x830, ((uint64_t) icr_high << 32) | icr_low);
     } else {
-        mmio_write32((void*) (bsp_lapic_addr + HIGH_VMA + LAPIC_REG_ICR_HIGH), icr_high);
-        mmio_write32((void*) (bsp_lapic_addr + HIGH_VMA + LAPIC_REG_ICR_LOW), icr_low);
+        mmio_write32((void*) (lapic_base_addr + HIGH_VMA + LAPIC_REG_ICR_HIGH), icr_high);
+        mmio_write32((void*) (lapic_base_addr + HIGH_VMA + LAPIC_REG_ICR_LOW), icr_low);
     }
 }
 
-void lapic_timer_oneshot(uint8_t vector, uint64_t ms) {
-    lapic_timer_stop();
+void lapic_timer_oneshot(uint8_t vector, uint64_t ns) {
+    uint64_t ticks = (ns * this_cpu()->lapic_ticks_per_us) / 1000;
+
     lapic_write(LAPIC_REG_LVT_TIMER, vector);
     lapic_write(LAPIC_REG_TIMER_DIV, 3);
-    lapic_write(LAPIC_REG_TIMER_INITCNT, ms * this_cpu()->lapic_ticks_per_ms);
+    lapic_write(LAPIC_REG_TIMER_INITCNT, MAX(ticks, 1));
 }
 
-uint32_t lapic_timer_stop(void) {
-    uint32_t count = lapic_read(LAPIC_REG_TIMER_CURCNT);
-
-    lapic_write(LAPIC_REG_TIMER_INITCNT, 0);
+void lapic_timer_stop(void) {
     lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_LVT_MASK);
+    lapic_write(LAPIC_REG_TIMER_INITCNT, 0);
+}
 
-    return count;
+void lapic_bsp_init(bool have_x2apic) {
+    if (!have_x2apic) {
+        lapic_base_addr = rdmsr(MSR_IA32_APIC_BASE) & ~0xfffUL;
+        pagemap_map(kernel_pagemap, lapic_base_addr + HIGH_VMA, lapic_base_addr, PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, PAGE_SIZE_4KB);
+        klog("[lapic] processor is using xAPIC\n");
+    } else {
+        klog("[lapic] processor is using x2APIC\n");
+    }
+
+    use_x2apic = have_x2apic;
+
+    uint32_t ecx, edx, unused;
+    cpuid(1, 0, &unused, &unused, &ecx, &unused);
+    cpuid(0x80000007, 0, &unused, &unused, &unused, &edx);
 }
 
 void lapic_percpu_init(void) {
     lapic_write(LAPIC_REG_SIVR, lapic_read(LAPIC_REG_SIVR) | (1 << 8));
+    lapic_write(LAPIC_REG_TPR, 0);
 
     if (!use_x2apic) {
         lapic_write(LAPIC_REG_DFR, 0xf0000000);
@@ -164,7 +186,16 @@ void lapic_percpu_init(void) {
     uacpi_for_each_subtable(table.hdr, sizeof(struct acpi_madt), parse_madt, NULL);
     uacpi_table_unref(&table);
 
-    lapic_timer_calibrate();
+    lapic_write(LAPIC_REG_TIMER_DIV, 3);
+
+    uint64_t total_ticks = 0;
+
+    for (int i = 0; i < LAPIC_CALIBRATION_RUNS; i++) {
+        total_ticks += lapic_timer_calibrate(LAPIC_CALIBRATION_MS);
+    }
+
+    uint64_t average_ticks = total_ticks / LAPIC_CALIBRATION_RUNS;
+    this_cpu()->lapic_ticks_per_us = average_ticks / (LAPIC_CALIBRATION_MS * 1000);
 
     lapic_write(LAPIC_REG_ESR, 0);
     lapic_write(LAPIC_REG_ESR, 0);

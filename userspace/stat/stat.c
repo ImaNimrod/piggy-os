@@ -135,7 +135,7 @@ int main(int argc, char* argv[]) {
             printf("  File: %s", argv[i]);
 
             if (S_ISLNK(st.st_mode)) {
-                char link[PATH_MAX];
+                char link[PATH_MAX + 1];
 
                 ssize_t nread = readlinkat(AT_FDCWD, argv[i], link, sizeof(link));
                 if (nread < 0) {

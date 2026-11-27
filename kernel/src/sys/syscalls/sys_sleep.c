@@ -20,5 +20,5 @@ void sys_sleep(struct registers* r) {
         return;
     }
 
-    r->rax = scheduler_sleep(this_cpu()->scheduler.current_thread, &kduration);
+    r->rax = scheduler_sleep(this_cpu()->scheduler.current_thread, timespec_to_ns(&kduration));
 }

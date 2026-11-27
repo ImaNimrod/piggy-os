@@ -9,6 +9,7 @@
 #include <utils/string.h>
 
 char hostname[HOST_NAME_MAX] = "piggy";
+spinlock_t hostname_lock;
 
 int netif_count;
 struct netif* netif_list;
@@ -51,6 +52,7 @@ void netif_register(struct netif* netif) {
 }
 
 void net_init(void) {
+    spinlock_init(&hostname_lock);
     spinlock_init(&netif_list_lock);
 
     arp_init();

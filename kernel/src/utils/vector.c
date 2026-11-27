@@ -1,4 +1,5 @@
 #include <mem/slab.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <utils/log.h>
 #include <utils/macros.h>
@@ -32,6 +33,10 @@ void vector_destroy(vector_t* v) {
 }
 
 void** vector_get(vector_t* v, size_t index) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (index >= v->size) {
         return NULL;
     }
@@ -40,6 +45,10 @@ void** vector_get(vector_t* v, size_t index) {
 }
 
 bool vector_set(vector_t* v, size_t index, const void* value) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (index >= v->size) {
         return false;
     }
@@ -50,6 +59,10 @@ bool vector_set(vector_t* v, size_t index, const void* value) {
 }
 
 bool vector_remove(vector_t* v, size_t index) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (index >= v->size) {
         return false;
     }
@@ -68,6 +81,10 @@ bool vector_remove(vector_t* v, size_t index) {
 }
 
 bool vector_remove_by_value(vector_t* v, const void* value) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     for (size_t i = 0; i < v->size; i++) {
         if (!memcmp((void*) ((uintptr_t) v->data + (i * v->item_size)), value, v->item_size)) {
             vector_remove(v, i);
@@ -79,6 +96,10 @@ bool vector_remove_by_value(vector_t* v, const void* value) {
 }
 
 bool vector_push(vector_t* v, const void* value) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (v->size == v->capacity) {
         v->capacity *= VECTOR_GROWTH_FACTOR;
 
@@ -97,6 +118,10 @@ bool vector_push(vector_t* v, const void* value) {
 }
 
 bool vector_pop(vector_t* v, void* out) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (v->size == 0) {
         return false;
     }
@@ -112,6 +137,10 @@ bool vector_pop(vector_t* v, void* out) {
 }
 
 bool vector_resize(vector_t* v, size_t new_size) {
+    if (unlikely(!v)) {
+        return false;
+    }
+
     if (new_size <= v->size) {
         v->size = new_size;
         return true;
@@ -139,5 +168,9 @@ bool vector_resize(vector_t* v, size_t new_size) {
 }
 
 size_t vector_size(vector_t* v) {
-    return __atomic_load_n(&v->size, __ATOMIC_SEQ_CST);
+    if (unlikely(!v)) {
+        return 0;
+    }
+
+    return atomic_load_explicit(&v->size, memory_order_relaxed);
 }

@@ -3,7 +3,6 @@
 #include <dev/block/nvme.h>
 #include <dev/net/e1000.h>
 #include <dev/pci.h>
-#include <dev/usb/xhci.h>
 #include <dev/virtio.h>
 #include <mem/paging.h>
 #include <mem/pmm.h>
@@ -50,10 +49,9 @@ static vector_t* pci_devices;
 static struct pci_driver* pci_drivers[] = {
     /*
     &ahci_driver,
-    &xhci_driver,
+    &nvme_driver,
     */
     &e1000_driver,
-    &nvme_driver,
     &virtio_driver,
 };
 

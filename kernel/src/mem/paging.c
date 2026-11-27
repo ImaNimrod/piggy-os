@@ -1,5 +1,6 @@
 #include <cpu/asm.h>
 #include <cpu/isr.h>
+#include <cpu/lapic.h>
 #include <cpu/smp.h>
 #include <errno.h>
 #include <mem/paging.h>
@@ -60,26 +61,49 @@ static void destroy_levels_recursive(uint64_t* level, size_t start, size_t end, 
     pmm_free((uintptr_t) level - HIGH_VMA, 1);
 }
 
+static void general_protection_fault_handler(struct registers* r, void* arg) {
+    (void) arg;
+
+    struct thread* current_thread = this_cpu()->scheduler.current_thread;
+
+    if (current_thread && current_thread->usercopy_registers) {
+        clac();
+
+        memcpy64((uint64_t*) r, (const uint64_t*) current_thread->usercopy_registers, sizeof(struct registers) >> 3);
+        r->rflags &= ~RFLAGS_AC;
+
+        current_thread->usercopy_registers = NULL;
+        r->rax = -EFAULT;
+    } else if (r->cs == USER_CODE_SEGMENT) {
+        signal_send_thread(current_thread, SIGSEGV);
+    } else {
+        kpanic(r, true, "fatal kernel general protection fault\n");
+    }
+}
+
 static void page_fault_handler(struct registers* r, void* arg) {
     (void) arg;
 
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
     uintptr_t fault_addr = read_cr2();
 
-    if (!current_thread || current_thread->process == kernel_process) {
-        kpanic(r, true, "fatal kernel pagefault at address: 0x%016lx\n", fault_addr);
+    if (current_thread && current_thread->usercopy_registers) {
+        clac();
     }
 
     if (!vmm_page_fault_handler(fault_addr, r->error_code)) {
         if (current_thread && current_thread->usercopy_registers) {
             memcpy64((uint64_t*) r, (const uint64_t*) current_thread->usercopy_registers, sizeof(struct registers) >> 3);
+            r->rflags &= ~RFLAGS_AC;
+
             current_thread->usercopy_registers = NULL;
             r->rax = -EFAULT;
         } else {
-            if (IS_USER_ADDRESS((void*) r->rip)) {
+            if (r->cs == USER_CODE_SEGMENT) {
+                kpanic(r, true, "fatal user page fault at address: 0x%016lx\n", fault_addr);
                 signal_send_thread(current_thread, SIGSEGV);
             } else {
-                kpanic(r, true, "fatal kernel pagefault at address: 0x%016lx\n", fault_addr);
+                kpanic(r, true, "fatal kernel page fault at address: 0x%016lx\n", fault_addr);
             }
         }
     }
@@ -108,14 +132,47 @@ bool pagemap_destroy(struct pagemap* pagemap) {
 }
 
 void pagemap_invalidate(uintptr_t vaddr, size_t size) {
+    vaddr = ALIGN_DOWN(vaddr, PAGE_SIZE_4KB);
     size_t page_count = DIV_CEIL(size, PAGE_SIZE_4KB);
-    if (page_count <= 16) {
-        vaddr = ALIGN_DOWN(vaddr, PAGE_SIZE_4KB);
-        for (size_t i = 0; i < size; i += PAGE_SIZE_4KB) {
-            invlpg(vaddr + i);
+
+    bool user_shootdown = vaddr >= USER_START && vaddr < USER_END;
+    bool do_shootdown = cpu_count >= 2 && this_cpu()->scheduler.current_thread &&
+        (vaddr >= KERNEL_START || user_shootdown) &&
+        vector_size(this_cpu()->scheduler.current_thread->process->threads) > 1;
+
+    atomic_size_t pending = 0;
+    size_t total = 0;
+
+    if (do_shootdown) {
+        for (size_t i = 0; i < cpu_count; i++) {
+            struct cpu_local* cpu = &cpu_local_data[i];
+            if (cpu == this_cpu() || (user_shootdown && (cpu->scheduler.current_thread->process->vmm_context != this_cpu()->scheduler.current_thread->process->vmm_context))) {
+                continue;
+            }
+
+            spinlock_acquire(&cpu->tlb_shootdown_lock);
+            cpu->tlb_shootdown_addr = vaddr;
+            cpu->tlb_shootdown_page_count = page_count;
+            cpu->tlb_shootdown_pending = &pending;
+
+            total++;
+            lapic_send_ipi(cpu->lapic_id, TLB_SHOOTDOWN_IPI);
+        }
+    }
+
+    // Invalidate while waiting for other CPUs to complete work
+    if (page_count <= 32) {
+        for (size_t i = 0; i < page_count; i++) {
+            invlpg(vaddr + (i * PAGE_SIZE_4KB));
         }
     } else {
         write_cr3(read_cr3());
+    }
+
+    if (do_shootdown) {
+        while (atomic_load_explicit(&pending, memory_order_relaxed) != total) {
+            pause();
+        }
     }
 }
 
@@ -439,6 +496,7 @@ void paging_init(void) {
 
     pagemap_load(kernel_pagemap);
 
+    isr_register_handler(13, general_protection_fault_handler, NULL);
     isr_register_handler(14, page_fault_handler, NULL);
 
     klog("[paging] initialized kernel pagemap\n");

@@ -32,11 +32,44 @@ struct arp_data_ipv4 {
     ipv4_address_t dip;
 } __attribute__((packed));
 
+struct arp_key {
+    struct netif* netif;
+    ipv4_address_t ip;
+};
+
 static hashmap_t* arp_cache;
 static mutex_t arp_cache_mutex;
 static struct wait_queue arp_cache_wq;
 
-static void send_reply(struct netif* netif, mac_address_t* dmac, ipv4_address_t dip) {
+static void cache_update(struct netif* netif, ipv4_address_t ip, const mac_address_t mac) {
+    struct arp_key key = {};
+    key.netif = netif;
+    key.ip = ip;
+
+    mutex_acquire(&arp_cache_mutex);
+
+    mac_address_t* cached;
+    if (hashmap_get(arp_cache, &key, sizeof(key), (void**) &cached)) {
+        memcpy(cached, mac, sizeof(mac_address_t));
+    } else {
+        cached = kmalloc(sizeof(mac_address_t));
+        if (likely(cached)) {
+            memcpy(cached, mac, sizeof(mac_address_t));
+
+            if (!hashmap_set(arp_cache, &key, sizeof(key), cached)) {
+                kfree(cached);
+                mutex_release(&arp_cache_mutex);
+                return;
+            }
+        }
+    }
+
+    mutex_release(&arp_cache_mutex);
+
+    wait_queue_wake_all(&arp_cache_wq);
+}
+
+static void send_reply(struct netif* netif, mac_address_t dmac, ipv4_address_t dip) {
     struct packet packet;
     if (!netif->alloc_packet(netif, &packet, sizeof(struct arp_header) + sizeof(struct arp_data_ipv4))) {
         return;
@@ -78,60 +111,70 @@ static bool send_request(struct netif* netif, ipv4_address_t ip) {
     memset(data->dmac, 0, sizeof(mac_address_t));
     data->dip = htonl(ip);
 
-    bool ret = netif->send_packet(netif, &packet, &BROADCAST_MAC, ETHERTYPE_ARP);
+    bool ret = netif->send_packet(netif, &packet, BROADCAST_MAC, ETHERTYPE_ARP);
 
     netif->free_packet(netif, &packet);
 
     return ret;
 }
 
-void arp_handle(struct netif* netif, const void* buf) {
-    const struct arp_header* header = buf;
-
-    if (unlikely(ntohs(header->hwtype) != ARP_HWTYPE_ETH)) {
+void arp_handle(struct netif* netif, const void* buf, size_t len) {
+    if (len < sizeof(struct arp_header) + sizeof(struct arp_data_ipv4)) {
         return;
     }
-    if (unlikely(ntohs(header->protype) != ARP_PROTYPE_IPV4)) {
+
+    const struct arp_header* header = buf;
+
+    if (unlikely(ntohs(header->hwtype) != ARP_HWTYPE_ETH || ntohs(header->protype) != ARP_PROTYPE_IPV4)) {
+        return;
+    }
+    if (unlikely(header->hwsize != sizeof(mac_address_t) || header->prosize != sizeof(ipv4_address_t))) {
         return;
     }
 
     struct arp_data_ipv4* data = (void*) &header->data;
 
+    ipv4_address_t sender_ip = ntohl(data->sip);
+    ipv4_address_t target_ip = ntohl(data->dip);
+
     uint16_t opcode = ntohs(header->opcode);
     if (opcode == ARP_OPCODE_REQUEST) {
+        if (sender_ip != 0) {
+            cache_update(netif, sender_ip, data->smac);
+        }
+
         if (ntohl(data->dip) == netif->ipv4_addr) {
-            send_reply(netif, &data->smac, ntohl(data->sip));
+            send_reply(netif, data->smac, sender_ip);
         }
     } else if (opcode == ARP_OPCODE_REPLY) {
-        if (!memcmp(data->dmac, netif->mac, sizeof(mac_address_t))) {
-            mutex_acquire(&arp_cache_mutex);
-
-            void* mac = kmalloc(sizeof(mac_address_t));
-            memcpy(mac, data->smac, sizeof(mac_address_t));
-
-            ipv4_address_t ip = ntohl(data->sip);
-
-            hashmap_set(arp_cache, &ip, sizeof(ip), mac);
-
-            mutex_release(&arp_cache_mutex);
-
-            wait_queue_wake_all(&arp_cache_wq);
+        if (memcmp(data->dmac, netif->mac, sizeof(mac_address_t))) {
+            return;
         }
+
+        if (target_ip != netif->ipv4_addr || sender_ip == 0) {
+            return;
+        }
+
+        cache_update(netif, sender_ip, data->smac);
     }
 }
 
-bool arp_lookup(struct netif* netif, ipv4_address_t ip, mac_address_t* mac) {
+bool arp_lookup(struct netif* netif, ipv4_address_t ip, mac_address_t out_mac) {
     if (ip == netif->ipv4_addr) {
-        memcpy(mac, netif->mac, sizeof(*mac));
+        memcpy(out_mac, netif->mac, sizeof(mac_address_t));
         return true;
     }
+
+    struct arp_key key = {};
+    key.netif = netif;
+    key.ip = ip;
 
     mutex_acquire(&arp_cache_mutex);
 
     mac_address_t* cached;
 
-    if (hashmap_get(arp_cache, &ip, sizeof(ip), (void**) &cached)) {
-        memcpy(mac, cached, sizeof(*mac));
+    if (hashmap_get(arp_cache, &key, sizeof(key), (void**) &cached)) {
+        memcpy(out_mac, cached, sizeof(mac_address_t));
         mutex_release(&arp_cache_mutex);
         return true;
     }
@@ -145,15 +188,15 @@ bool arp_lookup(struct netif* netif, ipv4_address_t ip, mac_address_t* mac) {
     mutex_acquire(&arp_cache_mutex);
 
     for (;;) {
+        if (hashmap_get(arp_cache, &key, sizeof(key), (void**) &cached)) {
+            memcpy(out_mac, cached, sizeof(mac_address_t));
+            mutex_release(&arp_cache_mutex);
+            return true;
+        }
+
         if (wait_queue_wait_mutex(&arp_cache_wq, &arp_cache_mutex, true) < 0) {
             mutex_release(&arp_cache_mutex);
             return false;
-        }
-
-        if (hashmap_get(arp_cache, &ip, sizeof(ip), (void**) &cached)) {
-            memcpy(mac, cached, sizeof(mac_address_t));
-            mutex_release(&arp_cache_mutex);
-            return true;
         }
     }
 }

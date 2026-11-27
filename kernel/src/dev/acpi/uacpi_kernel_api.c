@@ -10,15 +10,14 @@
 #include <sys/scheduler.h>
 #include <sys/timer.h>
 #include <uacpi/kernel_api.h>
-#include <uacpi/status.h>
-#include <uacpi/types.h>
 #include <utils/log.h>
 #include <utils/macros.h>
-#include <utils/mutex.h>
 #include <utils/semaphore.h>
 #include <utils/spinlock.h>
 
 struct uacpi_irq_context {
+    uint32_t gsi;
+    uint8_t vector;
     uacpi_interrupt_handler handler;
     uacpi_handle ctx;
 };
@@ -58,8 +57,12 @@ static void do_work(struct uacpi_work_context* context) {
             continue;
         }
 
-        work->handler(work->ctx);
-        kfree(work);
+        uacpi_work_handler handler = work->handler;
+        uacpi_handle ctx = work->ctx;
+
+        work->next = NULL;
+
+        handler(ctx);
     }
 }
 
@@ -72,11 +75,6 @@ static void do_notification_work(void) {
 }
 
 static void work_await(struct uacpi_work_context* context) {
-    const struct timespec delay = {
-        .tv_sec = 0,
-        .tv_nsec = MS_TO_NS(100),
-    };
-
     for (;;) {
         bool int_state = spinlock_acquire_irqsave(&context->queue_lock);
         bool empty = context->queue == NULL;
@@ -86,8 +84,8 @@ static void work_await(struct uacpi_work_context* context) {
             return;
         }
 
-        scheduler_sleep(this_cpu()->scheduler.current_thread, &delay);
-	}
+        scheduler_sleep(this_cpu()->scheduler.current_thread, MS_TO_NS(100));
+    }
 }
 
 static void work_init(struct uacpi_work_context* context, void (*proc)(void)) {
@@ -99,7 +97,7 @@ static void work_init(struct uacpi_work_context* context, void (*proc)(void)) {
         kpanic(NULL, false, "failed to create uACPI worker thread");
     }
 
-    scheduler_enqueue(&context->thread->cpu->scheduler, context->thread);
+    scheduler_enqueue(context->thread);
 }
 
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr* out_rsdp_address) {
@@ -172,12 +170,12 @@ uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address address, uacpi_handl
     return UACPI_STATUS_OK;
 }
 
-void uacpi_kernel_pci_device_close(uacpi_handle handle) {
-    (void) handle;
+void uacpi_kernel_pci_device_close(uacpi_handle pci_handle) {
+    (void) pci_handle;
 }
 
-uacpi_status uacpi_kernel_pci_read8(uacpi_handle handle, uacpi_size offset, uacpi_u8 *value) {
-    uint64_t address = (uint64_t) handle;
+uacpi_status uacpi_kernel_pci_read8(uacpi_handle pci_handle, uacpi_size offset, uacpi_u8 *value) {
+    uint64_t address = (uint64_t) pci_handle;
     uint16_t segment = (address >> 48) & 0xffff;
     uint8_t bus = address >> 32;
     uint8_t slot = (address >> 16) & 0xffff;
@@ -187,8 +185,8 @@ uacpi_status uacpi_kernel_pci_read8(uacpi_handle handle, uacpi_size offset, uacp
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_pci_read16(uacpi_handle handle, uacpi_size offset, uacpi_u16 *value) {
-    uint64_t address = (uint64_t) handle;
+uacpi_status uacpi_kernel_pci_read16(uacpi_handle pci_handle, uacpi_size offset, uacpi_u16 *value) {
+    uint64_t address = (uint64_t) pci_handle;
     uint16_t segment = (address >> 48) & 0xffff;
     uint8_t bus = address >> 32;
     uint8_t slot = (address >> 16) & 0xffff;
@@ -198,8 +196,8 @@ uacpi_status uacpi_kernel_pci_read16(uacpi_handle handle, uacpi_size offset, uac
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_pci_read32(uacpi_handle handle, uacpi_size offset, uacpi_u32 *value) {
-    uint64_t address = (uint64_t) handle;
+uacpi_status uacpi_kernel_pci_read32(uacpi_handle pci_handle, uacpi_size offset, uacpi_u32 *value) {
+    uint64_t address = (uint64_t) pci_handle;
     uint16_t segment = (address >> 48) & 0xffff;
     uint8_t bus = address >> 32;
     uint8_t slot = (address >> 16) & 0xffff;
@@ -209,8 +207,8 @@ uacpi_status uacpi_kernel_pci_read32(uacpi_handle handle, uacpi_size offset, uac
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_pci_write8(uacpi_handle handle, uacpi_size offset, uacpi_u8 value) {
-    uint64_t address = (uint64_t) handle;
+uacpi_status uacpi_kernel_pci_write8(uacpi_handle pci_handle, uacpi_size offset, uacpi_u8 value) {
+    uint64_t address = (uint64_t) pci_handle;
     uint16_t segment = (address >> 48) & 0xffff;
     uint8_t bus = address >> 32;
     uint8_t slot = (address >> 16) & 0xffff;
@@ -220,8 +218,8 @@ uacpi_status uacpi_kernel_pci_write8(uacpi_handle handle, uacpi_size offset, uac
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_pci_write16(uacpi_handle handle, uacpi_size offset, uacpi_u16 value) {
-    uint64_t address = (uint64_t) handle;
+uacpi_status uacpi_kernel_pci_write16(uacpi_handle pci_handle, uacpi_size offset, uacpi_u16 value) {
+    uint64_t address = (uint64_t) pci_handle;
     uint16_t segment = (address >> 48) & 0xffff;
     uint8_t bus = address >> 32;
     uint8_t slot = (address >> 16) & 0xffff;
@@ -249,37 +247,37 @@ uacpi_status uacpi_kernel_io_map(uacpi_io_addr base, uacpi_size size, uacpi_hand
     return UACPI_STATUS_OK;
 }
 
-void uacpi_kernel_io_unmap(uacpi_handle handle) {
-    (void) handle;
+void uacpi_kernel_io_unmap(uacpi_handle io_handle) {
+    (void) io_handle;
 }
 
-uacpi_status uacpi_kernel_io_read8(uacpi_handle handle, uacpi_size offset, uacpi_u8* out_value) {
-    *out_value = inb((uacpi_io_addr) handle + offset);
+uacpi_status uacpi_kernel_io_read8(uacpi_handle io_handle, uacpi_size offset, uacpi_u8* out_value) {
+    *out_value = inb((uacpi_io_addr) io_handle + offset);
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_io_read16(uacpi_handle handle, uacpi_size offset, uacpi_u16* out_value) {
-    *out_value = inw((uacpi_io_addr) handle + offset);
+uacpi_status uacpi_kernel_io_read16(uacpi_handle io_handle, uacpi_size offset, uacpi_u16* out_value) {
+    *out_value = inw((uacpi_io_addr) io_handle + offset);
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_io_read32(uacpi_handle handle, uacpi_size offset, uacpi_u32* out_value) {
-    *out_value = inl((uacpi_io_addr) handle + offset);
+uacpi_status uacpi_kernel_io_read32(uacpi_handle io_handle, uacpi_size offset, uacpi_u32* out_value) {
+    *out_value = inl((uacpi_io_addr) io_handle + offset);
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_io_write8(uacpi_handle handle, uacpi_size offset, uacpi_u8 in_value) {
-    outb((uacpi_io_addr) handle + offset, in_value);
+uacpi_status uacpi_kernel_io_write8(uacpi_handle io_handle, uacpi_size offset, uacpi_u8 in_value) {
+    outb((uacpi_io_addr) io_handle + offset, in_value);
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_io_write16(uacpi_handle handle, uacpi_size offset, uacpi_u16 in_value) {
-    outw((uacpi_io_addr) handle + offset, in_value);
+uacpi_status uacpi_kernel_io_write16(uacpi_handle io_handle, uacpi_size offset, uacpi_u16 in_value) {
+    outw((uacpi_io_addr) io_handle + offset, in_value);
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_kernel_io_write32(uacpi_handle handle, uacpi_size offset, uacpi_u32 in_value) {
-    outl((uacpi_io_addr) handle + offset, in_value);
+uacpi_status uacpi_kernel_io_write32(uacpi_handle io_handle, uacpi_size offset, uacpi_u32 in_value) {
+    outl((uacpi_io_addr) io_handle + offset, in_value);
     return UACPI_STATUS_OK;
 }
 
@@ -296,45 +294,27 @@ void uacpi_kernel_free(void* ptr) {
 }
 
 uacpi_u64 uacpi_kernel_get_nanoseconds_since_boot(void) {
-    struct timespec boottime = timer_time_from_boot();
-    return S_TO_NS(boottime.tv_sec) + boottime.tv_nsec;
+    return timer_ns_since_boot();
 }
 
 void uacpi_kernel_stall(uacpi_u8 usec) {
-    timer_wait_ns(usec * 1000);
+    timer_wait_ns(US_TO_NS(usec));
 }
 
 void uacpi_kernel_sleep(uacpi_u64 msec) {
-    struct timespec ts = {
-        .tv_sec = msec / 1000,
-        .tv_nsec = (msec % 1000) * 1000000L,
-    };
-
-    scheduler_sleep(this_cpu()->scheduler.current_thread, &ts);
+    scheduler_sleep(this_cpu()->scheduler.current_thread, MS_TO_NS(msec));
 }
 
-uacpi_handle uacpi_kernel_create_mutex(void) {
-    mutex_t* mutex = kmalloc(sizeof(mutex_t));
-    if (likely(mutex)) {
-        mutex_init(mutex);
+uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 initial_units) {
+    semaphore_t* semaphore = kmalloc(sizeof(semaphore_t));
+    if (likely(semaphore)) {
+        semaphore_init(semaphore, initial_units);
     }
-    return (uacpi_handle) mutex;
+    return (uacpi_handle) semaphore;
 }
 
-void uacpi_kernel_free_mutex(uacpi_handle mutex) {
-    kfree((mutex_t*) mutex);
-}
-
-uacpi_handle uacpi_kernel_create_event(void) {
-    semaphore_t* event = kmalloc(sizeof(semaphore_t));
-    if (likely(event)) {
-        semaphore_init(event, 1);
-    }
-    return event;
-}
-
-void uacpi_kernel_free_event(uacpi_handle event) {
-    kfree((semaphore_t*) event);
+void uacpi_kernel_free_semaphore(uacpi_handle semaphore_handle) {
+    kfree((semaphore_t*) semaphore_handle);
 }
 
 uacpi_thread_id uacpi_kernel_get_thread_id(void) {
@@ -342,41 +322,40 @@ uacpi_thread_id uacpi_kernel_get_thread_id(void) {
 }
 
 uacpi_interrupt_state uacpi_kernel_disable_interrupts(void) {
-    bool int_state = get_interrupt_state();
-    cli();
-    return int_state;
+    return disable_interrupts();
 }
 
 void uacpi_kernel_restore_interrupts(uacpi_interrupt_state state) {
-    if (state) {
-        sti();
+    restore_interrupts((bool) state);
+}
+
+uacpi_status uacpi_kernel_wait_for_semaphore(uacpi_handle semaphore_handle, uacpi_u16 timeout_ms) {
+    semaphore_t* semaphore = semaphore_handle;
+
+    if (timeout_ms == 0xffff) {
+        semaphore_wait(semaphore);
+        return UACPI_STATUS_OK;
     }
+
+    if (timeout_ms == 0) {
+        return semaphore_try_wait(semaphore) ? UACPI_STATUS_OK : UACPI_STATUS_TIMEOUT;
+    }
+
+    uint64_t deadline = timer_ns_since_boot() + MS_TO_NS(timeout_ms);
+
+    do {
+        if (semaphore_try_wait(semaphore)) {
+            return UACPI_STATUS_OK;
+        }
+
+        scheduler_yield();
+    } while (timer_ns_since_boot() < deadline);
+
+    return semaphore_try_wait(semaphore) ? UACPI_STATUS_OK : UACPI_STATUS_TIMEOUT;
 }
 
-uacpi_status uacpi_kernel_acquire_mutex(uacpi_handle mutex, uacpi_u16 msec) {
-    (void) msec;
-
-    mutex_acquire((mutex_t*) mutex);
-    return UACPI_STATUS_OK;
-}
-
-void uacpi_kernel_release_mutex(uacpi_handle mutex) {
-    mutex_release((mutex_t*) mutex);
-}
-
-uacpi_bool uacpi_kernel_wait_for_event(uacpi_handle event, uacpi_u16 msec) {
-    (void) msec;
-
-    semaphore_wait((semaphore_t*) event);
-    return UACPI_TRUE;
-}
-
-void uacpi_kernel_signal_event(uacpi_handle event) {
-    semaphore_signal((semaphore_t*) event);
-}
-
-void uacpi_kernel_reset_event(uacpi_handle event) {
-    semaphore_reset((semaphore_t*) event);
+void uacpi_kernel_signal_semaphore(uacpi_handle semaphore_handle) {
+    semaphore_signal((semaphore_t*) semaphore_handle);
 }
 
 uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request* request) {
@@ -396,30 +375,47 @@ static void uacpi_irq_handler(struct registers* r, void* arg) {
 }
 
 uacpi_status uacpi_kernel_install_interrupt_handler(uacpi_u32 irq, uacpi_interrupt_handler handler, uacpi_handle ctx, uacpi_handle* out_irq_handle) {
-    (void) out_irq_handle;
+    uint8_t vector;
+    if (unlikely(!isr_allocate_vector(&vector))) {
+        kpanic(NULL, true, "failed to allocate IRQ vector for uACPI interrupt");
+    }
 
     struct uacpi_irq_context* irq_context = kmalloc(sizeof(struct uacpi_irq_context));
     if (unlikely(!irq_context)) {
         kpanic(NULL, true, "failed to allocate memory for uACPI IRQ context");
     }
+    irq_context->gsi = irq;
+    irq_context->vector = vector;
     irq_context->handler = handler;
     irq_context->ctx = ctx;
 
-    uint8_t vector;
-    if (unlikely(!isr_allocate_vector(&vector))) {
-        kpanic(NULL, true, "failed to allocate IRQ vector for uACPI interrupt");
-    }
     isr_register_handler(vector, uacpi_irq_handler, irq_context);
 
     ioapic_redirect_irq(irq, vector);
     ioapic_set_irq_mask(irq, false);
+
+    *out_irq_handle = (uacpi_handle) irq_context;
     return UACPI_STATUS_OK;
 }
 
 uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler handler, uacpi_handle irq_handle) {
     (void) handler;
-    (void) irq_handle;
-    return UACPI_STATUS_UNIMPLEMENTED;
+
+    if (unlikely(!irq_handle)) {
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+
+    struct uacpi_irq_context* irq_context = irq_handle;
+
+    if (unlikely(handler != irq_context->handler)) {
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+
+    ioapic_set_irq_mask(irq_context->gsi, true);
+    isr_unregister_handler(irq_context->vector);
+
+    kfree(irq_context);
+    return UACPI_STATUS_OK;
 }
 
 uacpi_handle uacpi_kernel_create_spinlock(void) {
@@ -430,42 +426,52 @@ uacpi_handle uacpi_kernel_create_spinlock(void) {
     return (uacpi_handle) lock;
 }
 
-void uacpi_kernel_free_spinlock(uacpi_handle lock) {
-    kfree((spinlock_t*) lock);
+void uacpi_kernel_free_spinlock(uacpi_handle lock_handle) {
+    kfree(lock_handle);
 }
 
-uacpi_cpu_flags uacpi_kernel_lock_spinlock(uacpi_handle lock) {
-    return spinlock_acquire_irqsave((spinlock_t*) lock);
+uacpi_cpu_flags uacpi_kernel_lock_spinlock(uacpi_handle lock_handle) {
+    uacpi_cpu_flags ret = disable_interrupts();
+    spinlock_acquire((spinlock_t*) lock_handle);
+    return ret;
 }
 
-void uacpi_kernel_unlock_spinlock(uacpi_handle lock, uacpi_cpu_flags int_state) {
-    spinlock_release_irqsave((spinlock_t*) lock, int_state);
+void uacpi_kernel_unlock_spinlock(uacpi_handle lock_handle, uacpi_cpu_flags int_state) {
+    spinlock_release((spinlock_t*) lock_handle);
+    restore_interrupts((bool) int_state);
 }
 
-uacpi_status uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_work_handler handler, uacpi_handle ctx) {
-    struct uacpi_work* work = kmalloc(sizeof(struct uacpi_work));
-    if (unlikely(!work)) {
-        return UACPI_STATUS_OUT_OF_MEMORY;
-    }
-    work->ctx = ctx;
-    work->handler = handler;
+uacpi_handle uacpi_kernel_create_work_item(void) {
+    return kmalloc(sizeof(struct uacpi_work));
+}
+
+void uacpi_kernel_free_work_item(uacpi_handle work_handle) {
+    kfree(work_handle);
+}
+
+void uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_handle work_handle, uacpi_work_handler handler, uacpi_handle ctx) {
+    struct uacpi_work* work_item = work_handle;
+    work_item->ctx = ctx;
+    work_item->handler = handler;
 
     struct uacpi_work_context* context;
-    if (type == UACPI_WORK_GPE_EXECUTION) {
-        context = &gpe_work;
-    } else if (type == UACPI_WORK_NOTIFICATION) {
-        context = &notification_work;
-    } else {
-        kpanic(NULL, false, "unknown work type: %d", type);
+    switch (type) {
+        case UACPI_WORK_GPE_EXECUTION:
+            context = &gpe_work;
+            break;
+        case UACPI_WORK_NOTIFICATION:
+            context = &notification_work;
+            break;
+        default:
+            __builtin_unreachable();
     }
 
     bool int_state = spinlock_acquire_irqsave(&context->queue_lock);
-    work->next = context->queue;
-    context->queue = work;
+    work_item->next = context->queue;
+    context->queue = work_item;
     spinlock_release_irqsave(&context->queue_lock, int_state);
 
     semaphore_signal(&context->semaphore);
-    return UACPI_STATUS_OK;
 }
 
 uacpi_status uacpi_kernel_wait_for_work_completion(void) {

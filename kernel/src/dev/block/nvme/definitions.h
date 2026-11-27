@@ -91,7 +91,7 @@ struct queue_pair {
 struct nvme_controller {
     int id;
 
-    struct nvme_bar* bar;
+    volatile struct nvme_bar* bar;
     size_t doorbell_stride;
     size_t max_entries;
 

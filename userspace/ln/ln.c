@@ -90,12 +90,20 @@ int main(int argc, char* argv[]) {
         usage();
     }
 
-    if (argc == 2) {
+    struct stat st;
+    bool target_is_dir = false;
+
+    if (stat(argv[argc - 1], &st) == 0) {
+        target_is_dir = S_ISDIR(st.st_mode);
+    } else if (argc > 2) {
+        err(EXIT_FAILURE, "%s", argv[argc - 1]);
+    }
+
+    if (argc == 2 && !target_is_dir) {
         return do_link(argv[0], argv[1]) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
-    struct stat st;
-    if (stat(argv[argc - 1], &st) < 0 || !S_ISDIR(st.st_mode)) {
+    if (!target_is_dir) {
         errx(EXIT_FAILURE, "'%s' is not a directory", argv[argc - 1]);
     }
 

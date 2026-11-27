@@ -5,10 +5,8 @@
 #include <errno.h>
 #include <fs/devfs.h>
 #include <fs/poll.h>
-#include <mem/slab.h>
 #include <sys/scheduler.h>
 #include <utils/log.h>
-#include <utils/macros.h>
 #include <utils/string.h>
 #include <utils/usercopy.h>
 
@@ -16,7 +14,8 @@
 
 #define KEYBOARD_DEV_MAJOR 6
 
-#define SCANCODE_BUF_LEN 256
+#define SCANCODE_RING_SIZE 256
+#define SCANCODE_RING_MASK (SCANCODE_RING_SIZE - 1)
 
 static const char keymap_normal[] = {
     '\0', '\033', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\x7f', '\t',
@@ -58,10 +57,15 @@ static bool capslock_active;
 static bool ctrl_active;
 static uint8_t led_state;
 
-static uint8_t* scancode_buf;
-static size_t scancode_buf_index;
-static spinlock_t scancode_buf_lock;
+static uint8_t scancode_buf[SCANCODE_RING_SIZE];
+static atomic_size_t scancode_buf_head;
+static atomic_size_t scancode_buf_irq_tail;
+static atomic_size_t scancode_buf_raw_tail;
 static struct wait_queue scancode_wq;
+
+static bool extra_scancodes;
+
+static char translate_scancode(uint8_t scancode);
 
 static ssize_t keyboard_read(dev_t dev, void* buf, size_t count, off_t offset, int flags);
 static short keyboard_poll(dev_t dev, short events, struct poll_table* pt);
@@ -70,6 +74,130 @@ static struct device_ops keyboard_ops = {
     .read = keyboard_read,
     .poll = keyboard_poll,
 };
+
+static void process_scancode(uint8_t scancode) {
+    if (scancode == 0xe0) {
+        extra_scancodes = true;
+        return;
+    }
+
+    if (extra_scancodes) {
+        extra_scancodes = false;
+
+        switch (scancode) {
+            case 0x1d:
+                ctrl_active = true;
+                return;
+            case 0x9d:
+                ctrl_active = false;
+                return;
+            case 0x1c:
+                tty_add_char('\n');
+                return;
+            case 0x35:
+                tty_add_char('/');
+                return;
+            case 0x48:
+                if (!flanterm_console_decckm) {
+                    tty_add_buf("\033[A", 3);
+                } else {
+                    tty_add_buf("\033OA", 3);
+                }
+                return;
+            case 0x4b:
+                if (!flanterm_console_decckm) {
+                    tty_add_buf("\033[D", 3);
+                } else {
+                    tty_add_buf("\033OD", 3);
+                }
+                return;
+            case 0x4d:
+                if (!flanterm_console_decckm) {
+                    tty_add_buf("\033[C", 3);
+                } else {
+                    tty_add_buf("\033OC", 3);
+                }
+                return;
+            case 0x50:
+                if (!flanterm_console_decckm) {
+                    tty_add_buf("\033[B", 3);
+                } else {
+                    tty_add_buf("\033OB", 3);
+                }
+                return;
+            case 0x47:
+                tty_add_buf("\033[1~", 4);
+                return;
+            case 0x4f:
+                tty_add_buf("\033[4~", 4);
+                return;
+            case 0x53:
+                tty_add_buf("\033[3~", 4);
+                return;
+            case 0x49:
+                tty_add_buf("\033[5~", 4);
+                return;
+            case 0x51:
+                tty_add_buf("\033[6~", 4);
+                return;
+            default:
+                return;
+        }
+    }
+
+    char c = translate_scancode(scancode);
+
+    uint8_t new_led_state = led_state;
+    if (scancode == 0x3a && !(scancode & 0x80)) {
+        new_led_state ^= (1 << 1);
+    }
+    if (scancode == 0x45 && !(scancode & 0x80)) {
+        new_led_state ^= (1 << 2);
+    }
+    if (scancode == 0x46 && !(scancode & 0x80)) {
+        new_led_state ^= (1 << 0);
+    }
+
+    if (new_led_state != led_state) {
+        send_device_command_with_data(PS2_KEYBOARD_COMMAND_SET_LEDS, new_led_state, false);
+        led_state = new_led_state;
+    }
+
+    if (tty_is_ready && c != '\0') {
+        tty_add_char(c);
+    }
+}
+
+static bool scancode_ring_pop(atomic_size_t* tail_ptr, uint8_t* out) {
+    size_t tail = atomic_load_explicit(tail_ptr, memory_order_relaxed);
+    size_t head = atomic_load_explicit(&scancode_buf_head, memory_order_acquire);
+
+    if (tail == head) {
+        return false;
+    }
+
+    *out = scancode_buf[tail & SCANCODE_RING_MASK];
+    atomic_store_explicit(tail_ptr, tail + 1, memory_order_release);
+
+    return true;
+}
+
+static bool scancode_ring_push(uint8_t scancode) {
+    size_t head = atomic_load_explicit(&scancode_buf_head, memory_order_relaxed);
+
+    size_t irq_tail = atomic_load_explicit(&scancode_buf_irq_tail, memory_order_acquire);
+    size_t raw_tail = atomic_load_explicit(&scancode_buf_raw_tail, memory_order_acquire);
+
+    size_t oldest_tail = irq_tail < raw_tail ? irq_tail : raw_tail;
+    if (head - oldest_tail >= SCANCODE_RING_SIZE) {
+        return false;
+    }
+
+    scancode_buf[head & SCANCODE_RING_MASK] = scancode;
+    atomic_store_explicit(&scancode_buf_head, head + 1, memory_order_release);
+
+    return true;
+}
 
 static char translate_scancode(uint8_t scancode) {
     bool release = scancode & (1 << 7);
@@ -118,7 +246,7 @@ static char translate_scancode(uint8_t scancode) {
     return c;
 }
 
-static ssize_t keyboard_read(dev_t dev, void *buf, size_t count, off_t offset, int flags) {
+static ssize_t keyboard_read(dev_t dev, void* buf, size_t count, off_t offset, int flags) {
     (void) dev;
     (void) offset;
 
@@ -126,56 +254,54 @@ static ssize_t keyboard_read(dev_t dev, void *buf, size_t count, off_t offset, i
         return 0;
     }
 
-    spinlock_acquire(&scancode_buf_lock);
+    uint8_t* dst = buf;
+    size_t done = 0;
 
-    while (scancode_buf_index == 0) {
-        if (flags & O_NONBLOCK) {
-            spinlock_release(&scancode_buf_lock);
-            return -EAGAIN;
+    while (done < count) {
+        uint8_t scancode;
+
+        if (scancode_ring_pop(&scancode_buf_raw_tail, &scancode)) {
+            int ret = USER_MEMCPY_MAYBE_TO_USER(dst + done, &scancode, 1);
+            if (ret < 0) {
+                return done ? (ssize_t) done : ret;
+            }
+
+            done++;
+            continue;
         }
 
-        spinlock_release(&scancode_buf_lock);
+        if (done != 0) {
+            break;
+        }
+
+        if (flags & O_NONBLOCK) {
+            return -EAGAIN;
+        }
 
         int ret = wait_queue_wait(&scancode_wq, true);
         if (ret < 0) {
             return ret;
         }
-
-        spinlock_acquire(&scancode_buf_lock);
     }
 
-    size_t to_copy = MIN(count, scancode_buf_index);
-
-    int ret = USER_MEMCPY_MAYBE_TO_USER(buf, scancode_buf, to_copy);
-    if (ret < 0) {
-        spinlock_release(&scancode_buf_lock);
-        return ret;
-    }
-
-    memmove(scancode_buf, scancode_buf + to_copy, scancode_buf_index - to_copy);
-    scancode_buf_index -= to_copy;
-
-    spinlock_release(&scancode_buf_lock);
-
-    return to_copy;
+    return (ssize_t) done;
 }
 
 static short keyboard_poll(dev_t dev, short events, struct poll_table* pt) {
     (void) dev;
 
-    spinlock_acquire(&scancode_buf_lock);
-
     short revents = 0;
 
     if (events & POLLIN) {
-        if (scancode_buf_index > 0) {
+        size_t head = atomic_load_explicit(&scancode_buf_head, memory_order_acquire);
+        size_t tail = atomic_load_explicit(&scancode_buf_raw_tail, memory_order_relaxed);
+
+        if (head != tail) {
             revents |= POLLIN;
         } else {
             poll_table_add(pt, &scancode_wq);
         }
     }
-
-    spinlock_release(&scancode_buf_lock);
 
     return revents;
 }
@@ -184,122 +310,39 @@ static void ps2_keyboard_irq_handler(struct registers* r, void* arg) {
     (void) r;
     (void) arg;
 
-    bool extra_scancodes = false;
+    bool received = false;
 
     for (;;) {
-again:
         uint8_t status = inb(PS2_STATUS_PORT);
         if (!(status & (1 << 0))) {
             break;
         }
+
+        uint8_t scancode = inb(PS2_DATA_PORT);
         if (status & (1 << 5)) {
             continue;
         }
 
-        uint8_t scancode = inb(PS2_DATA_PORT);
-
-        spinlock_acquire(&scancode_buf_lock);
-        scancode_buf[scancode_buf_index++] = scancode;
-        spinlock_release(&scancode_buf_lock);
-
-        if (scancode == 0xe0) {
-            extra_scancodes = true;
-            continue;
+        if (scancode_ring_push(scancode)) {
+            received = true;
         }
+    }
 
-        if (extra_scancodes) {
-            extra_scancodes = false;
+    if (received) {
+        wait_queue_wake_all(&scancode_wq);
 
-            switch (scancode) {
-                case 0x1d: // Control
-                    ctrl_active = true;
-                    goto again;
-                case 0x9d: // Control release
-                    ctrl_active = false;
-                    goto again;
-                case 0x1c:
-                    tty_add_char('\n');
-                    goto again;
-                case 0x35:
-                    tty_add_char('/');
-                    goto again;
-                case 0x48: // Up arrow
-                    if (!flanterm_console_decckm) {
-                        tty_add_buf("\033[A", 3);
-                    } else {
-                        tty_add_buf("\033OA", 3);
-                    }
-                    goto again;
-                case 0x4b: // Left arrow
-                    if (!flanterm_console_decckm) {
-                        tty_add_buf("\033[D", 3);
-                    } else {
-                        tty_add_buf("\033OD", 3);
-                    }
-                    goto again;
-                case 0x4d: // Right arrow
-                    if (!flanterm_console_decckm) {
-                        tty_add_buf("\033[C", 3);
-                    } else {
-                        tty_add_buf("\033OC", 3);
-                    }
-                    goto again;
-                case 0x50: // Down arrow
-                    if (!flanterm_console_decckm) {
-                        tty_add_buf("\033[B", 3);
-                    } else {
-                        tty_add_buf("\033OB", 3);
-                    }
-                    goto again;
-                case 0x47: // Home
-                    tty_add_buf("\033[1~", 4);
-                    goto again;
-                case 0x4f: // End
-                    tty_add_buf("\033[4~", 4);
-                    goto again;
-                case 0x53: // Delete
-                    tty_add_buf("\033[3~", 4);
-                    goto again;
-                case 0x49: // Page Up
-                    tty_add_buf("\033[5~", 4);
-                    goto again;
-                case 0x51: // Page Down
-                    tty_add_buf("\033[6~", 4);
-                    goto again;
-            }
-        }
-
-        char c = translate_scancode(scancode);
-
-        uint8_t new_led_state = led_state;
-        switch (scancode) {
-            case 0x3a:
-                new_led_state ^= (1 << 1);
-                break;
-            case 0x45:
-                new_led_state ^= (1 << 2);
-                break;
-            case 0x46:
-                new_led_state ^= (1 << 0);
-                break;
-        }
-
-        if (new_led_state != led_state) {
-            send_device_command_with_data(PS2_KEYBOARD_COMMAND_SET_LEDS, new_led_state, false);
-            led_state = new_led_state;
-        }
-
-        if (tty_is_ready && c != '\0') {
-            tty_add_char(c);
+        uint8_t scancode;
+        while (scancode_ring_pop(&scancode_buf_irq_tail, &scancode)) {
+            process_scancode(scancode);
         }
     }
 }
 
 void keyboard_init(uint8_t irq) {
-    scancode_buf = kmalloc(SCANCODE_BUF_LEN * sizeof(uint8_t));
-    if (unlikely(scancode_buf == NULL)) {
-        kpanic(NULL, false, "failed to create keyboard device scancode buffer");
-    }
+    scancode_buf_head = 0;
+    scancode_buf_irq_tail = scancode_buf_raw_tail = 0;
+
+    wait_queue_init(&scancode_wq);
 
     isr_register_handler(irq + ISA_IRQ_BASE, ps2_keyboard_irq_handler, NULL);
     ioapic_redirect_irq(irq, irq + ISA_IRQ_BASE);

@@ -1,72 +1,76 @@
 #include <cpu/asm.h>
 #include <cpu/smp.h>
 #include <cpu/tsc.h>
-#include <dev/hpet.h>
-#include <mem/slab.h>
+#include <sys/timer.h>
 #include <utils/cmdline.h> 
 #include <utils/log.h> 
 #include <utils/macros.h>
 
-static bool tsc_check(void) {
-    if (cmdline_get("notsc") != NULL) {
-        return false;
-    }
+#define TSC_CALIBRATION_RUNS    5
+#define TSC_CALIBRATION_MS      10
 
-    uint32_t edx, unused;
+static uint64_t tsc_ticks(void);
 
-    if (cpuid_extended_max_leaf() < 0x80000007) {
-        return false;
-    }
+struct timer_source tsc_timer_source = {
+    .name = "Invariant TSC",
+    .priority = 100,
+    .mask = 0xffffffffffffffff,
+    .ticks = tsc_ticks,
+};
 
-    cpuid(0x80000007, 0, &unused, &unused, &unused, &edx);
-    return edx & (1 << 8);
-}
-
-static struct timer_info* tsc_init(void) {
-    uint64_t tsc_frequency;
-
-    bool need_calibration = true;
-
-    uint32_t eax, ebx, ecx, unused;
-
-    if (cpuid_max_leaf() >= 0x15) {
-        cpuid(0x15, 0, &eax, &ebx, &ecx, &unused);
-
-        uint64_t frequency = ecx;
-        uint64_t num = ebx;
-        uint64_t den = eax;
-
-        if (frequency != 0 && num != 0 && den != 0) {
-            tsc_frequency = (frequency * num) / den;
-            need_calibration = false;
-        }
-    }
-
-    if (need_calibration) {
-        tsc_frequency = hpet_calibrate_tsc();
-    }
-
-    klog("[tsc]: initialized invariant TSC (frequency: %luMHz)\n", tsc_frequency / 1000000);
-
-    struct timer_info* info = kmalloc(sizeof(struct timer_info));
-    if (unlikely(!info)) {
-        kpanic(NULL, false, "failed to allocate memory for TSC timer");
-    }
-    info->hz = tsc_frequency;
-
-    return info;
-}
-
-static uint64_t tsc_ticks(struct timer_info* info) {
-    (void) info;
+static uint64_t tsc_ticks(void) {
     return rdtsc_serialized();
 }
 
-struct timer_driver tsc_driver = {
-    .name = "Invariant TSC",
-    .priority = 90,
-    .bootstrap = false,
-    .check = tsc_check,
-    .init = tsc_init,
-    .ticks = tsc_ticks,
-};
+void tsc_init(void) {
+    if (cmdline_get("notsc")) {
+        return;
+    }
+
+    if (cpuid_extended_max_leaf() < 0x80000007) {
+        return;
+    }
+
+    uint32_t eax, ebx, ecx, edx, unused;
+    cpuid(0x80000007, 0, &unused, &unused, &unused, &edx);
+
+    if (!(edx & (1 << 8))) {
+        return;
+    }
+
+    cpuid(0x15, 0, &eax, &ebx, &ecx, &unused);
+
+    uint64_t frequency = ecx;
+    uint64_t num = ebx;
+    uint64_t den = eax;
+
+    if (frequency != 0 && num != 0 && den != 0) {
+        tsc_timer_source.frequency = (frequency * num) / den;
+    } else {
+        uint64_t calibration_cost = 0;
+
+        for (int i = 0; i < TSC_CALIBRATION_RUNS; i++) {
+            uint64_t start = rdtsc_serialized();
+            timer_wait_ns(0);
+            uint64_t end = rdtsc_serialized();
+            calibration_cost += (end - start);
+        }
+
+        calibration_cost /= TSC_CALIBRATION_RUNS;
+
+        uint64_t total_ticks = 0;
+
+        for (int i = 0; i < TSC_CALIBRATION_RUNS; i++) {
+            uint64_t start = rdtsc_serialized();
+            timer_wait_ns(MS_TO_NS(TSC_CALIBRATION_MS));
+            uint64_t end = rdtsc_serialized();
+            total_ticks += (end - start - calibration_cost) * (MS_PER_S / TSC_CALIBRATION_MS);
+        }
+
+        tsc_timer_source.frequency = total_ticks / TSC_CALIBRATION_RUNS;
+    }
+
+    klog("[tsc]: initialized invariant TSC (frequency: %luMHz)\n", tsc_timer_source.frequency / 1000000);
+
+    timer_source_register(&tsc_timer_source);
+}

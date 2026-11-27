@@ -119,7 +119,11 @@ end:
     return ret;
 }
 
-void ipv4_handle(struct netif* netif, const void* buf) {
+void ipv4_handle(struct netif* netif, const void* buf, size_t len) {
+    if (unlikely(len < sizeof(struct ipv4_header))) {
+        return;
+    }
+
     struct ipv4_header* header = (void*) buf;
 
     if (unlikely(header->ihl < 5)) {
@@ -129,11 +133,7 @@ void ipv4_handle(struct netif* netif, const void* buf) {
         return;
     }
 
-    if ((header->flags & IPV4_FLAG_MF) || (header->fragment_offset != 0)) {
-        return;
-    }
-
-    if ((header->ttl - 1) == 0) {
+    if (header->ttl == 0) {
         return;
     }
 
@@ -182,13 +182,13 @@ int ipv4_send(const void* buf, size_t len, ipv4_address_t destination, ipv4_prot
             return -ENETUNREACH;
         }
 
-        if (!arp_lookup(route->netif, route->gateway ? route->gateway : destination, &mac)) {
+        if (!arp_lookup(route->netif, route->gateway ? route->gateway : destination, mac)) {
             return -ENETUNREACH;
         }
 
         netif = route->netif;
     } else {
-        memcpy(mac, &BROADCAST_MAC, sizeof(mac));
+        memcpy(mac, BROADCAST_MAC, sizeof(mac));
         netif = broadcast_netif;
     }
 
@@ -227,7 +227,7 @@ int ipv4_send(const void* buf, size_t len, ipv4_address_t destination, ipv4_prot
         memcpy(p, &header, sizeof(header));
         memcpy(p + sizeof(header), (const void*) ((uintptr_t) buf + (i * fragment_payload)), fragment_len);
 
-        bool ret = netif->send_packet(netif, &packet, &mac, ETHERTYPE_IPV4);
+        bool ret = netif->send_packet(netif, &packet, mac, ETHERTYPE_IPV4);
 
         netif->free_packet(netif, &packet);
 

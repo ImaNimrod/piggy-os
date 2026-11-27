@@ -24,7 +24,7 @@ void sys_fork(struct registers* r) {
         return;
     }
 
-    scheduler_enqueue(&new_thread->cpu->scheduler, new_thread);
+    scheduler_enqueue(new_thread);
 
     PROCESS_UNREF(new_process);
 

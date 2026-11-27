@@ -13,6 +13,7 @@
 #define RFLAGS_IF (1ULL << 9)
 #define RFLAGS_DF (1ULL << 10)
 #define RFLAGS_RF (1ULL << 16)
+#define RFLAGS_AC (1ULL << 18)
 
 #define DEFAULT_FCW     0x33f
 #define DEFAULT_MXCSR   0x1f80
@@ -37,18 +38,25 @@ static ALWAYS_INLINE void pause(void) {
     asm volatile("pause" ::: "memory");
 }
 
-static ALWAYS_INLINE void cli(void) {
+static ALWAYS_INLINE bool disable_interrupts(void) {
+    uint64_t rflags;
+    asm volatile("pushfq; pop %0" : "=r"(rflags));
+
     asm volatile("cli" ::: "memory");
+
+    return rflags & RFLAGS_IF;
 }
 
-static ALWAYS_INLINE void sti(void) {
+static ALWAYS_INLINE void enable_interrupts(void) {
     asm volatile("sti" ::: "memory");
 }
 
-static ALWAYS_INLINE bool get_interrupt_state(void) {
-    uint64_t rflags;
-    asm volatile("pushfq; pop %0" : "=r"(rflags));
-    return rflags & RFLAGS_IF;
+static ALWAYS_INLINE void restore_interrupts(bool int_state) {
+    if (int_state) {
+        asm volatile("sti" ::: "memory");
+    } else {
+        asm volatile("cli" ::: "memory");
+    }
 }
 
 static ALWAYS_INLINE void clac(void) {
@@ -69,6 +77,10 @@ static ALWAYS_INLINE void lfence(void) {
 
 static ALWAYS_INLINE void mfence(void) {
     asm volatile("mfence" ::: "memory");
+}
+
+static ALWAYS_INLINE void sfence(void) {
+    asm volatile("sfence" ::: "memory");
 }
 
 static ALWAYS_INLINE void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t* eax, uint32_t* ebx, uint32_t* ecx, uint32_t* edx) {
@@ -102,10 +114,17 @@ static ALWAYS_INLINE uint32_t cpuid_hypervisor_max_leaf(uint32_t base) {
     return cpuid_hypervisor_max;
 }
 
+static ALWAYS_INLINE uint64_t rdtsc(void) {
+    uint32_t high;
+    uint32_t low;
+    asm volatile("rdtsc" : "=a"(low), "=d"(high) :: "rbx", "rcx");
+    return ((uint64_t) high << 32) | low;
+}
+
 static ALWAYS_INLINE uint64_t rdtsc_serialized(void) {
     uint32_t high;
     uint32_t low;
-    asm volatile("cpuid; rdtsc;" : "=a"(low), "=d"(high) :: "rbx", "rcx");
+    asm volatile("lfence; rdtsc" : "=a"(low), "=d"(high) :: "rbx", "rcx");
     return ((uint64_t) high << 32) | low;
 }
 
@@ -143,43 +162,43 @@ static ALWAYS_INLINE void outl(uint16_t port, uint32_t data) {
     asm volatile("outl %%eax, %%dx" :: "d"(port), "a"(data));
 }
 
-static ALWAYS_INLINE uint8_t mmio_read8(void* address) {
+static ALWAYS_INLINE uint8_t mmio_read8(volatile void* address) {
     uint8_t value;
     asm volatile("movb (%1), %0" : "=r"(value) : "r"(address) : "memory");
     return value;
 }
 
-static ALWAYS_INLINE uint16_t mmio_read16(void* address) {
+static ALWAYS_INLINE uint16_t mmio_read16(volatile void* address) {
     uint16_t value;
     asm volatile("movw (%1), %0" : "=r"(value) : "r"(address) : "memory");
     return value;
 }
 
-static ALWAYS_INLINE uint32_t mmio_read32(void* address) {
+static ALWAYS_INLINE uint32_t mmio_read32(volatile void* address) {
     uint32_t value;
     asm volatile("movl (%1), %0" : "=r"(value) : "r"(address) : "memory");
     return value;
 }
 
-static ALWAYS_INLINE uint64_t mmio_read64(void* address) {
+static ALWAYS_INLINE uint64_t mmio_read64(volatile void* address) {
     uint64_t value;
     asm volatile("movq (%1), %0" : "=r"(value) : "r"(address) : "memory");
     return value;
 }
 
-static ALWAYS_INLINE void mmio_write8(void* address, uint8_t value) {
+static ALWAYS_INLINE void mmio_write8(volatile void* address, uint8_t value) {
     asm volatile("movb %0, (%1)" : : "r"(value), "r"(address) : "memory");
 }
 
-static ALWAYS_INLINE void mmio_write16(void* address, uint16_t value) {
+static ALWAYS_INLINE void mmio_write16(volatile void* address, uint16_t value) {
     asm volatile("movw %0, (%1)" : : "r"(value), "r"(address) : "memory");
 }
 
-static ALWAYS_INLINE void mmio_write32(void* address, uint32_t value) {
+static ALWAYS_INLINE void mmio_write32(volatile void* address, uint32_t value) {
     asm volatile("movl %0, (%1)" : : "r"(value), "r"(address) : "memory");
 }
 
-static ALWAYS_INLINE void mmio_write64(void* address, uint64_t value) {
+static ALWAYS_INLINE void mmio_write64(volatile void* address, uint64_t value) {
     asm volatile("movq %0, (%1)" : : "r"(value), "r"(address) : "memory");
 }
 

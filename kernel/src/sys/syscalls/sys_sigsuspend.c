@@ -22,7 +22,7 @@ void sys_sigsuspend(struct registers* r) {
         return;
     }
 
-    __atomic_fetch_or(&current_thread->flags, THREAD_FLAG_RETURN_SIGNAL_MASK, __ATOMIC_RELEASE);
+    atomic_fetch_or_explicit(&current_thread->flags, THREAD_FLAG_RETURN_SIGNAL_MASK, memory_order_release);
 
     spinlock_release(&current_thread->signal_lock);
 

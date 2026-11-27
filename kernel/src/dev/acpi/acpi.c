@@ -28,7 +28,12 @@ static void do_poweroff(uacpi_handle ctx) {
 }
 
 static uacpi_interrupt_ret handle_power_button(uacpi_handle ctx) {
-    uacpi_kernel_schedule_work(UACPI_WORK_GPE_EXECUTION, do_poweroff, ctx);
+    uacpi_handle work_item = uacpi_kernel_create_work_item();
+    if (unlikely(!work_item)) {
+        kpanic(NULL, false, "failed to create uACPI work item");
+    }
+
+    uacpi_kernel_schedule_work(UACPI_WORK_GPE_EXECUTION, work_item, do_poweroff, ctx);
     return UACPI_INTERRUPT_HANDLED;
 }
 
@@ -38,8 +43,8 @@ int acpi_reboot(void) {
         return -EIO;
     }
 
-    cli();
-    smp_halt_other_cpus();
+    disable_interrupts();
+    cpu_halt_all();
     uacpi_reboot();
 
     for (;;) {
@@ -54,8 +59,8 @@ int acpi_shutdown(void) {
         return -EIO;
     }
 
-    cli();
-    smp_halt_other_cpus();
+    disable_interrupts();
+    cpu_halt_all();
 
     uacpi_enter_sleep_state(UACPI_SLEEP_STATE_S5);
 

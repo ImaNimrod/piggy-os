@@ -18,6 +18,7 @@ static inline void* xreallocarray(void* ptr, size_t count, size_t size) {
     if (!ret) {
         err(EXIT_FAILURE, "reallocarray");
     }
+
     return ret;
 }
 
@@ -26,6 +27,7 @@ static inline char* xstrdup(const char* str) {
     if (!ret) {
         err(EXIT_FAILURE, "strdup");
     }
+
     return ret;
 }
 
@@ -124,25 +126,35 @@ int main(int argc, char* argv[]) {
     size_t max_args = DEFAULT_MAX_ARGS;
     bool verbose = false;
 
-    char* end_ptr;
-
     int c;
-    while ((c = getopt(argc, argv, "0n:v")) != -1) {
+    while ((c = getopt(argc, argv, "0d:n:v")) != -1) {
         switch (c) {
             case '0':
                 delimiter = '\0';
                 break;
-            case 'n':
+            case 'd':
+                if (optarg[0] == '\0' || optarg[1] != '\0') {
+                    warnx("delimiter must be exactly one character");
+                    usage();
+                }
+
+                delimiter = optarg[0];
+                break;
+            case 'n': {
                 errno = 0;
 
+                char* end_ptr;
                 uintmax_t value = strtoumax(optarg, &end_ptr, 10);
-                if (errno != 0 || end_ptr == optarg || *end_ptr || value == 0 || value > SIZE_MAX) {
+
+                if (errno != 0 || end_ptr == optarg || *end_ptr ||
+                    value == 0 || value > SIZE_MAX) {
                     warnx("invalid argument limit: '%s'", optarg);
                     usage();
                 }
 
-                max_args = (size_t) value;
+                max_args = (size_t)value;
                 break;
+            }
             case 'v':
                 verbose = true;
                 break;

@@ -267,10 +267,14 @@ struct idt_entry {
     uint32_t zero;
 } __attribute__((packed));
 
-struct idt_ptr {
+static_assert(sizeof(struct idt_entry) == 16);
+
+struct idtr {
     uint16_t limit;
     uint64_t base;
 } __attribute__((packed));
+
+static_assert(sizeof(struct idtr) == 10);
 
 static struct idt_entry idt[256] __attribute__((aligned(16)));
 
@@ -285,16 +289,12 @@ static void idt_set_gate(uint8_t vector, uintptr_t handler) {
 }
 
 void idt_reload(void) {
-    struct idt_ptr idtr = {
+    struct idtr idtr = {
         sizeof(idt) - 1,
         (uint64_t) &idt,
     };
 
     asm volatile("lidtq %0" :: "m" (idtr));
-}
-
-void idt_set_ist(uint8_t vector, uint8_t ist) {
-    idt[vector].ist = ist;
 }
 
 void idt_init(void) {

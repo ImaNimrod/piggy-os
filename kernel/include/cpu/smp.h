@@ -1,11 +1,12 @@
-#ifndef _KERNEL_CPU_SMP_H
-#define _KERNEL_CPU_SMP_H
+#ifndef _KERNEL_CPU_H
+#define _KERNEL_CPU_H
 
 #include <cpu/gdt.h>
 #include <mem/vmm.h>
 #include <sys/scheduler.h>
 #include <sys/timer.h>
 #include <utils/macros.h>
+#include <utils/spinlock.h>
 
 struct cpu_local {
     struct cpu_local* self;         // do not move 
@@ -27,31 +28,35 @@ struct cpu_local {
 
     bool has_smap;
 
-    struct timer_driver* timer_driver;
-    struct timer_info* timer_info;
-    uint64_t timer_base_ticks;
-    uint64_t timer_tick_offset;
+    struct timer_event scheduler_event;
+
+    struct timer_event* timer_event_list;
+    spinlock_t timer_event_list_lock;
 
     struct vmm_range* last_fault_range;
 
+    spinlock_t tlb_shootdown_lock;
+    uintptr_t tlb_shootdown_addr;
+    size_t tlb_shootdown_page_count;
+    atomic_size_t* tlb_shootdown_pending;
+
     size_t cpu_number;
     uint32_t lapic_id;
-    uint32_t lapic_ticks_per_ms;
+    uint32_t lapic_ticks_per_us;
 };
 
-extern uintptr_t bsp_lapic_addr;
 extern uint32_t bsp_lapic_id;
 extern size_t cpu_count;
 extern struct cpu_local* cpu_local_data;
-extern bool use_x2apic;
 
-void smp_halt_other_cpus(void);
-void smp_init(void);
+void cpu_halt_all(void);
+void cpu_init_bsp(void);
+void cpu_init_aps(void);
 
 static ALWAYS_INLINE struct cpu_local* this_cpu(void) {
-    struct cpu_local* this;
-    asm volatile("mov %%gs:0, %0" : "=r" (this));
-    return this;
+    struct cpu_local* self;
+    asm volatile("mov %%gs:0, %0" : "=r" (self));
+    return self;
 }
 
-#endif /* _KERNEL_CPU_SMP_H */
+#endif /* _KERNEL_CPU_H */

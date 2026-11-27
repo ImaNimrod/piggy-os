@@ -485,12 +485,12 @@ void udp_handle(ipv4_address_t source, ipv4_address_t destination, const void* b
 
     uint16_t destination_port = ntohs(header->destination);
 
-    bool int_state = spinlock_acquire_irqsave(&udp_port_map_lock);
+    spinlock_acquire(&udp_port_map_lock);
     struct udp_socket* socket = udp_port_map[destination_port];
     if (socket) {
         VFS_NODE_REF(socket);
     }
-    spinlock_release_irqsave(&udp_port_map_lock, int_state);
+    spinlock_release(&udp_port_map_lock);
 
     if (!socket) {
         return;

@@ -65,7 +65,6 @@ bool virtio_queue_init(struct virtio_device* dev, uint16_t queue_number, uint8_t
     }
 
     mmio_write16(&dev->common_config->queue_select, queue_number);
-
     mfence();
 
     uint16_t notify_off = mmio_read16(&dev->common_config->queue_notify_offset);
@@ -93,42 +92,38 @@ bool virtio_queue_init(struct virtio_device* dev, uint16_t queue_number, uint8_t
     mmio_write64(&dev->common_config->queue_driver, available_paddr);
     mmio_write64(&dev->common_config->queue_device, used_paddr);
 
-    queue->notify = dev->notify_begin + ((uintptr_t)notify_off * dev->notify_offset_multiplier);
+    queue->notify = (uint16_t*) ((uintptr_t) dev->notify_begin + (uintptr_t) notify_off * dev->notify_offset_multiplier);
 
     if (irq_vector != 0xff) {
-        mmio_write16(&dev->common_config->queue_msix_vector, queue_number);
-
         if (!pci_setup_msix(dev->pci_dev, queue_number, irq_vector)) {
             return false;
         }
         pci_set_msix_mask(dev->pci_dev, queue_number, false);
+
+        mmio_write16(&dev->common_config->queue_msix_vector, queue_number);
     }
 
     mfence();
-
     mmio_write16(&dev->common_config->queue_enable, 1);
-    klog("NET TX queue:\n");
-    klog("  size=%u\n",
-            mmio_read16(&dev->common_config->queue_size));
-    klog("  enable=%u\n",
-            mmio_read16(&dev->common_config->queue_enable));
-    klog("  msix=%u\n",
-            mmio_read16(&dev->common_config->queue_msix_vector));
-    klog("  notify_off=%u\n",
-            mmio_read16(&dev->common_config->queue_notify_offset));
 
     return true;
 }
 
 uint16_t virtio_queue_insert(struct virtio_queue* queue, uint16_t descriptor) {
-    queue->available->ring[queue->available->index % queue->size] = descriptor;
+    uint16_t index = queue->available->index;
+    queue->available->ring[index % queue->size] = descriptor;
+
     mfence();
-    return queue->available->index++;
+
+    queue->available->index = index + 1;
+    mfence();
+
+    return index;
 }
 
 void virtio_queue_notify(struct virtio_queue* queue) {
     mfence();
-    mmio_write32(queue->notify, queue->queue_number);
+    mmio_write16(queue->notify, queue->queue_number);
 }
 
 static void virtio_init(struct pci_device* pci_dev) {

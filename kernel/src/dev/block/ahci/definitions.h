@@ -173,7 +173,7 @@ typedef enum {
 } ahci_command_result_t;
 
 struct ahci_controller {
-    struct hba_registers* hba_registers;
+    volatile struct hba_registers* hba_registers;
     uint8_t port_count;
     uint8_t slot_count;
     vector_t* devices;
@@ -188,7 +188,7 @@ struct ahci_device {
     struct ahci_controller* controller;
 
     uint8_t port_number;
-    struct hba_port* hba_port;
+    volatile struct hba_port* hba_port;
     uintptr_t clb_and_fis_paddr;
     uintptr_t command_table_paddr;
 
@@ -209,7 +209,7 @@ struct ahci_device {
 
 bool send_command(struct ahci_device* device, uint8_t command, uintptr_t paddr, uint64_t lba, uint16_t block_count, bool write);
 
-void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_number, struct hba_port* hba_port);
 void ahci_device_irq_handler(struct ahci_device* device);
+void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_number, volatile struct hba_port* hba_port);
 
 #endif /* _AHCI_DEFINITIONS_H */

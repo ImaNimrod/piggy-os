@@ -80,7 +80,7 @@ static bool identify(struct ahci_device* device, uintptr_t identify_buffer_paddr
     fis->countl = 0;
     fis->device = (1 << 6);
 
-    struct hba_port* hba_port = device->hba_port;
+    volatile struct hba_port* hba_port = device->hba_port;
 
     while ((mmio_read32(&hba_port->tfd) & (HBA_PxTFD_BSY | HBA_PxTFD_DRQ))) {
         pause();
@@ -106,7 +106,7 @@ static bool identify(struct ahci_device* device, uintptr_t identify_buffer_paddr
 }
 
 static void start_command_engine(struct ahci_device* device) {
-    struct hba_port* hba_port = device->hba_port;
+    volatile struct hba_port* hba_port = device->hba_port;
 
     mmio_write32(&hba_port->cmd, mmio_read32(&hba_port->cmd) & ~HBA_PxCMD_ST);
     while (mmio_read32(&hba_port->cmd) & HBA_PxCMD_CR) {
@@ -118,7 +118,7 @@ static void start_command_engine(struct ahci_device* device) {
 }
 
 static void stop_command_engine(struct ahci_device* device) {
-    struct hba_port* hba_port = device->hba_port;
+    volatile struct hba_port* hba_port = device->hba_port;
 
     mmio_write32(&hba_port->cmd, mmio_read32(&hba_port->cmd) & ~HBA_PxCMD_ST);
     while (mmio_read32(&hba_port->cmd) & HBA_PxCMD_CR) {
@@ -147,6 +147,7 @@ static ssize_t ahci_device_cmd_handler(struct block_device* block_device, block_
 
     int slot = find_command_slot(device);
     if (slot == -1) {
+        spinlock_release_irqsave(&device->lock, int_state);
         return -EIO;
     }
 
@@ -222,18 +223,17 @@ static ssize_t ahci_device_cmd_handler(struct block_device* block_device, block_
         }
     }
 
-    struct hba_port* hba_port = device->hba_port;
+    volatile struct hba_port* hba_port = device->hba_port;
 
     while ((mmio_read32(&hba_port->tfd) & (HBA_PxTFD_BSY | HBA_PxTFD_DRQ))) {
         pause();
     }
 
-    device->queue_waiters[slot].thread = this_cpu()->scheduler.current_thread;
-
     device->old_ci |= (1 << slot);
     mmio_write32(&hba_port->ci, mmio_read32(&hba_port->ci) | (1 << slot));
 
-    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, true);
+    device->queue_waiters[slot].thread = this_cpu()->scheduler.current_thread;
+    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, false);
 
     spinlock_release_irqsave(&device->lock, int_state);
 
@@ -243,9 +243,9 @@ static ssize_t ahci_device_cmd_handler(struct block_device* block_device, block_
 }
 
 void ahci_device_irq_handler(struct ahci_device* device) {
-    struct hba_port* hba_port = device->hba_port;
+    volatile struct hba_port* hba_port = device->hba_port;
 
-    bool int_state = spinlock_acquire_irqsave(&device->lock);
+    spinlock_acquire(&device->lock);
 
     uint32_t is = mmio_read32(&hba_port->is);
     uint32_t ci = mmio_read32(&hba_port->ci);
@@ -266,11 +266,11 @@ void ahci_device_irq_handler(struct ahci_device* device) {
         device->old_ci &= ~completed_slots;
     }
 
-    spinlock_release_irqsave(&device->lock, int_state);
+    spinlock_release(&device->lock);
     mmio_write32(&device->hba_port->is, is);
 }
 
-void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_number, struct hba_port* hba_port) {
+void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_number, volatile struct hba_port* hba_port) {
     uintptr_t clb_and_fis_paddr = pmm_alloc_zero(1);
 
     uintptr_t clb_paddr = clb_and_fis_paddr;

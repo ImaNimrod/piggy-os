@@ -9,9 +9,6 @@ void sys_getclock(struct registers* r) {
     clockid_t clockid = r->rdi;
     struct timespec* tp = (struct timespec*) r->rsi;
 
-    struct thread* current_thread = this_cpu()->scheduler.current_thread;
-    struct process* current_process = current_thread->process;
-
     struct timespec source;
 
     switch (clockid) {
@@ -20,13 +17,9 @@ void sys_getclock(struct registers* r) {
             break;
         case CLOCK_MONOTONIC:
         case CLOCK_BOOTTIME:
-            source = timer_time_from_boot();
-            break;
-        case CLOCK_PROCESS_CPUTIME_ID:
-            source = current_process->time_used;
-            break;
-        case CLOCK_THREAD_CPUTIME_ID:
-            source = current_thread->time_used;
+            uint64_t ns = timer_ns_since_boot();
+            source.tv_sec = ns / 1000000000ULL;
+            source.tv_nsec = ns % 1000000000ULL;
             break;
         default:
             r->rax = -EINVAL;

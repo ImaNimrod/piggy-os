@@ -26,6 +26,8 @@ static void free_string_array(char** xs) {
     kfree(xs);
 }
 
+#include <utils/log.h>
+
 static int exec_internal(char* path, int argc, char** argv, char** envp, size_t depth) {
     // HOW LONG?
     if (depth > SHEBANG_MAX_DEPTH) {
@@ -158,9 +160,6 @@ static int exec_internal(char* path, int argc, char** argv, char** envp, size_t 
     uintptr_t stack_top = elf_setup_stack(user_stack_vaddr + USER_STACK_SIZE, user_stack_paddr + USER_STACK_SIZE,
             path, argv, envp, &auxvals);
 
-    // TO THE POINT OF KNOW RETURN!!!!!
-    cli();
-
     process_stop_all_threads();
 
     for (int i = 0; i < PROCESS_FD_COUNT; i++) {
@@ -169,6 +168,8 @@ static int exec_internal(char* path, int argc, char** argv, char** envp, size_t 
             file_close(current_process, i);
         }
     }
+
+    disable_interrupts();
 
     strncpy(current_process->name, argv[0], PROCESS_NAME_MAX);
     current_process->name[PROCESS_NAME_MAX - 1] = '\0';

@@ -2,7 +2,7 @@ SYSROOT_DIR:=$(PWD)/sysroot
 TOOLCHAIN_DIR:=$(PWD)/toolchain
 
 EDK2_OVMF_URL:=https://github.com/osdev0/edk2-ovmf-nightly/releases/latest/download/edk2-ovmf.tar.gz
-LIMINE_BINARY_URL:=https://github.com/Limine-Bootloader/Limine/releases/download/v12.9.3/limine-binary.tar.xz
+LIMINE_BINARY_URL:=https://github.com/Limine-Bootloader/Limine/releases/download/v12.11.1/limine-binary.tar.xz
 
 EMU:=qemu-system-x86_64
 
@@ -73,12 +73,12 @@ kernel/build:
 
 .PHONY: libc
 libc: libc/build
-	meson configure libc/build -Dheaders_only=false
+	meson configure libc/build -Dheaders_only=false -Dbuild_tests=false
 	meson compile --jobs $(NPROC) -C libc/build
 	meson install -C libc/build
 
 libc/build:
-	cd libc; meson setup --prefix=$(SYSROOT_DIR)/usr --cross-file=../toolchain/meson-crossfile.txt -Dheaders_only=false build
+	cd libc; meson setup --prefix=$(SYSROOT_DIR)/usr --cross-file=../toolchain/meson-crossfile.txt -Dheaders_only=false -Dbuild_tests=false build
 
 .PHONY: userspace
 userspace: userspace/build

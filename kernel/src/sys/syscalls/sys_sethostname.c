@@ -11,5 +11,14 @@ void sys_sethostname(struct registers* r) {
         len = HOST_NAME_MAX - 1;
     }
 
-    r->rax = user_memcpy_from_user(hostname, buf, len);
+    spinlock_acquire(&hostname_lock);
+
+    int ret = user_memcpy_from_user(hostname, buf, len);
+    if (ret == 0) {
+        hostname[len] = '\0';
+    }
+
+    spinlock_release(&hostname_lock);
+
+    r->rax = ret;
 }

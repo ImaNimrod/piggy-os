@@ -42,8 +42,8 @@ static void memcpy_internal(struct registers* r, void* arg) {
         clac();
     }
 
-    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
     r->rax = 0;
+    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
 }
 
 static void memset_internal(struct registers* r, void* arg) {
@@ -65,8 +65,8 @@ static void memset_internal(struct registers* r, void* arg) {
         clac();
     }
 
-    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
     r->rax = 0;
+    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
 }
 
 static void strlen_internal(struct registers* r, void* arg) {
@@ -84,8 +84,8 @@ static void strlen_internal(struct registers* r, void* arg) {
         clac();
     }
 
-    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
     r->rax = 0;
+    this_cpu()->scheduler.current_thread->usercopy_registers = NULL;
 }
 
 int user_memcpy_from_user(void* restrict dest, const void* restrict usrc, size_t n) {

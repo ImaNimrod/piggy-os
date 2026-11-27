@@ -4,6 +4,8 @@
 int acpi_reboot(void);
 int acpi_shutdown(void);
 
+void acpi_pm_timer_init(void);
+
 void acpi_early_init(void);
 void acpi_init(void);
 

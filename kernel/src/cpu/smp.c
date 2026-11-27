@@ -3,6 +3,7 @@
 #include <cpu/isr.h>
 #include <cpu/lapic.h>
 #include <cpu/smp.h>
+#include <cpu/tsc.h>
 #include <limine.h>
 #include <mem/paging.h>
 #include <mem/pmm.h>
@@ -18,12 +19,8 @@ size_t cpu_count = 1;
 struct cpu_local* cpu_local_data;
 bool use_x2apic;
 
+static bool nosmp;
 static atomic_size_t initialized_cpus;
-static atomic_size_t synced_cpus;
-
-static volatile uint64_t sync_sec;
-static volatile uint64_t sync_usec;
-static volatile bool sync_ready;
 
 extern void syscall_entry(void);
 
@@ -54,20 +51,21 @@ static void fxrstor(void* ctx) {
 }
 
 static void xsave(void* ctx) {
-    asm volatile("xsave (%0)" :: "r"(ctx), "a"(0xffffffff), "d"(0xffffffff) : "memory");
+    asm volatile("orl $0xffffffff, %%eax; orl $0xffffffff, %%edx; xsave (%0)" :: "r"(ctx) : "memory");
 }
 
 static void xsaveopt(void* ctx) {
-    asm volatile("xsaveopt (%0)" :: "r"(ctx), "a"(0xffffffff), "d"(0xffffffff) : "memory");
+    asm volatile("orl $0xffffffff, %%eax; orl $0xffffffff, %%edx; xsaveopt (%0)" :: "r"(ctx) : "memory");
 }
 
 static void xrstor(void* ctx) {
-    asm volatile("xrstor (%0)" :: "r"(ctx), "a"(0xffffffff), "d"(0xffffffff) : "memory");
+    asm volatile("orl $0xffffffff, %%eax; orl $0xffffffff, %%edx; xrstor (%0)" :: "r"(ctx) : "memory");
 }
 
 static void hang(struct limine_mp_info* mp_info) {
     (void) mp_info;
-    cli();
+
+    disable_interrupts();
     for (;;) {
         hlt();
     }
@@ -123,6 +121,33 @@ static void sigtrap_handler(struct registers* r, void* arg) {
     }
 }
 
+static void reschedule_request_handler(struct registers* r, void* arg) {
+    (void) r;
+    (void) arg;
+
+    this_cpu()->scheduler.need_reschedule = true;
+}
+
+static void tlb_shootdown_handler(struct registers* r, void* arg) {
+    (void) r;
+    (void) arg;
+
+    uintptr_t vaddr = this_cpu()->tlb_shootdown_addr;
+    uintptr_t page_count = this_cpu()->tlb_shootdown_page_count;
+
+    if (page_count <= 32) {
+        for (size_t i = 0; i < page_count; i++) {
+            invlpg(vaddr + (i * PAGE_SIZE_4KB));
+        }
+    } else {
+        write_cr3(read_cr3());
+    }
+
+    atomic_fetch_add(this_cpu()->tlb_shootdown_pending, 1);
+
+    spinlock_release(&this_cpu()->tlb_shootdown_lock);
+}
+
 static void single_cpu_init(struct limine_mp_info* mp_info) {
     struct cpu_local* cpu_local = (struct cpu_local*) mp_info->extra_argument;
     cpu_local->self = cpu_local;
@@ -137,8 +162,6 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
     if (cpu_local->lapic_id != bsp_lapic_id) {
         pagemap_load(kernel_pagemap);
     }
-
-    timer_early_percpu_init();
 
     uint64_t cr0 = read_cr0();
     uint64_t cr4 = read_cr4();
@@ -230,108 +253,98 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
     }
 
     lapic_percpu_init();
-
     scheduler_percpu_init();
-    timer_percpu_init();
 
-    atomic_fetch_add_explicit(&initialized_cpus, 1, memory_order_relaxed);
+    spinlock_init(&cpu_local->tlb_shootdown_lock);
+
+    atomic_fetch_add(&initialized_cpus, 1);
 
     if (cpu_local->lapic_id != bsp_lapic_id) {
-        uint64_t hz = cpu_local->timer_info->hz;
-        uint64_t mhz = hz / 1000000;
-
-        while (!sync_ready) {}
-
-        cpu_local->timer_base_ticks = cpu_local->timer_driver->ticks(cpu_local->timer_info);
-        cpu_local->timer_tick_offset = (sync_sec * hz) + (sync_usec * mhz);
-
-        atomic_fetch_add_explicit(&synced_cpus, 1, memory_order_relaxed);
-
         scheduler_await();
     }
 }
 
-void smp_halt_other_cpus(void) {
+void cpu_halt_all(void) {
     if (cpu_count > 1) {
         lapic_send_ipi(LAPIC_IPI_ALL_OTHER_CPUS, PANIC_IPI_VECTOR);
     }
 }
 
-void smp_init(void) {
+void cpu_init_bsp(void) {
     struct limine_mp_response* mp_response = mp_request.response;
 
     bsp_lapic_id = mp_response->bsp_lapic_id;
     use_x2apic = mp_response->flags & LIMINE_MP_REQUEST_X86_64_X2APIC;
 
-    bool nosmp = cmdline_get("nosmp");
+    nosmp = cmdline_get("nosmp");
     if (nosmp) {
         klog("[smp] 'nosmp' argument found, only initializing BSP\n");
     }
 
-    void (*cpu_goto_fn)(struct limine_mp_info*) = nosmp ? hang : single_cpu_init;
+    cpu_local_data = (struct cpu_local*) (pmm_alloc(DIV_CEIL(sizeof(struct cpu_local) * mp_response->cpu_count, PAGE_SIZE_4KB)) + HIGH_VMA);
 
-    cpu_local_data = (struct cpu_local*) (pmm_alloc_zero(DIV_CEIL(sizeof(struct cpu_local) * mp_response->cpu_count, PAGE_SIZE_4KB)) + HIGH_VMA);
+    struct limine_mp_info* bsp_mp_info = NULL;
+    for (size_t i = 0; i < mp_response->cpu_count; i++) {
+        struct limine_mp_info* mp_info = mp_response->cpus[i];
+
+        if (mp_info->lapic_id == mp_response->bsp_lapic_id) {
+            mp_info->extra_argument = (uint64_t) &cpu_local_data[i];
+            bsp_mp_info = mp_info;
+            break;
+        }
+    }
+
+    idt_init();
+
+    isr_register_handler(17, sigbus_handler, NULL);
+
+    isr_register_handler(0, sigfpe_handler, NULL);
+    isr_register_handler(16, sigfpe_handler, NULL);
+    isr_register_handler(19, sigfpe_handler, NULL);
+
+    isr_register_handler(6, sigill_handler, NULL);
+
+    isr_register_handler(10, sigsegv_handler, NULL);
+    isr_register_handler(11, sigsegv_handler, NULL);
+    isr_register_handler(12, sigsegv_handler, NULL);
+
+    isr_register_handler(1, sigtrap_handler, NULL);
+    isr_register_handler(3, sigtrap_handler, NULL);
+
+    isr_register_handler(RESCHEDULE_REQUEST_IPI, reschedule_request_handler, NULL);
+    isr_register_handler(TLB_SHOOTDOWN_IPI, tlb_shootdown_handler, NULL);
+
+    tsc_init();
+
+    lapic_bsp_init(use_x2apic); 
+
+    single_cpu_init(bsp_mp_info);
+}
+
+void cpu_init_aps(void) {
+    struct limine_mp_response* mp_response = mp_request.response;
+
+    void (*cpu_goto_fn)(struct limine_mp_info*) = nosmp ? hang : single_cpu_init;
 
     for (size_t i = 0; i < mp_response->cpu_count; i++) {
         struct limine_mp_info* mp_info = mp_response->cpus[i];
         mp_info->extra_argument = (uint64_t) &cpu_local_data[i];
 
         if (mp_info->lapic_id == mp_response->bsp_lapic_id) {
-            idt_init();
-            idt_set_ist(SCHEDULER_IRQ_VECTOR, 1);
-
-            isr_register_handler(17, sigbus_handler, NULL);
-
-            isr_register_handler(0, sigfpe_handler, NULL);
-            isr_register_handler(16, sigfpe_handler, NULL);
-            isr_register_handler(19, sigfpe_handler, NULL);
-
-            isr_register_handler(6, sigill_handler, NULL);
-
-            isr_register_handler(10, sigsegv_handler, NULL);
-            isr_register_handler(11, sigsegv_handler, NULL);
-            isr_register_handler(12, sigsegv_handler, NULL);
-            isr_register_handler(13, sigsegv_handler, NULL);
-
-            isr_register_handler(1, sigtrap_handler, NULL);
-            isr_register_handler(3, sigtrap_handler, NULL);
-
-            if (!use_x2apic) {
-                bsp_lapic_addr = rdmsr(MSR_IA32_APIC_BASE) & ~0xfffUL;
-                pagemap_map(kernel_pagemap, bsp_lapic_addr + HIGH_VMA, bsp_lapic_addr, PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, PAGE_SIZE_4KB);
-                klog("[smp] processor is using XAPIC\n");
-            } else {
-                klog("[smp] processor is using X2APIC\n");
-            }
-
-            single_cpu_init(mp_info);
-        } else {
-            atomic_store_explicit(&mp_info->goto_address, cpu_goto_fn, memory_order_seq_cst);
+            continue;
         }
+
+        atomic_store(&mp_info->goto_address, cpu_goto_fn);
     }
 
-    klog("[smp] waiting for APs to initialize...\n");
-
     if (!nosmp) {
-        struct timer_driver* timer_driver = this_cpu()->timer_driver;
-        struct timer_info* timer_info = this_cpu()->timer_info;
-        uint64_t hz = timer_info->hz;
-        uint64_t mhz = hz / 1000000;
+        klog("[cpu] waiting for APs to initialize...\n");
 
-        while (atomic_load_explicit(&initialized_cpus, memory_order_seq_cst) != mp_response->cpu_count)  {
-            pause();
-        }
-
-        uint64_t ticks = timer_driver->ticks(timer_info) - this_cpu()->timer_base_ticks;
-        sync_sec = ticks / hz;
-        sync_usec = (ticks % hz) / mhz;
-        sync_ready = true;
-
-        while (atomic_load_explicit(&synced_cpus, memory_order_seq_cst) != mp_response->cpu_count - 1)  {
+        while (atomic_load_explicit(&initialized_cpus, memory_order_relaxed) != mp_response->cpu_count)  {
             pause();
         }
     }
 
     cpu_count = initialized_cpus;
-    klog("[smp] initialized %zu processor%c\n", initialized_cpus, (initialized_cpus == 1 ? '\0' : 's'));
+    klog("[cpu] initialized %zu processor%c\n", initialized_cpus, (initialized_cpus == 1 ? '\0' : 's'));
 }

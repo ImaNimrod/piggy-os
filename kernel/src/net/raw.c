@@ -395,7 +395,7 @@ static void process(struct raw_socket* socket, const struct ipv4_header* header,
 }
 
 void raw_socket_receive(const struct ipv4_header* header, ipv4_address_t source, ipv4_address_t destination) {
-    bool int_state = spinlock_acquire_irqsave(&raw_socket_list_lock);
+    spinlock_acquire(&raw_socket_list_lock);
 
     struct raw_socket* socket = raw_socket_list;
     while (socket) {
@@ -406,13 +406,13 @@ void raw_socket_receive(const struct ipv4_header* header, ipv4_address_t source,
             VFS_NODE_REF(next);
         }
 
-        spinlock_release_irqsave(&raw_socket_list_lock, int_state);
+        spinlock_release(&raw_socket_list_lock);
 
         process(socket, header, source, destination);
 
         VFS_NODE_UNREF(socket);
 
-        int_state = spinlock_acquire_irqsave(&raw_socket_list_lock);
+        spinlock_acquire(&raw_socket_list_lock);
 
         socket = next;
         if (socket) {
@@ -420,7 +420,7 @@ void raw_socket_receive(const struct ipv4_header* header, ipv4_address_t source,
         }
     }
 
-    spinlock_release_irqsave(&raw_socket_list_lock, int_state);
+    spinlock_release(&raw_socket_list_lock);
 }
 
 int raw_socket_create(ipv4_protocol_t protocol, struct socket_node** ret) {

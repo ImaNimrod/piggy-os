@@ -2,6 +2,7 @@
 #include <cpu/isr.h>
 #include <cpu/lapic.h>
 #include <cpu/smp.h>
+#include <sys/scheduler.h>
 #include <utils/log.h>
 #include <utils/macros.h>
 
@@ -74,27 +75,33 @@ void isr_unregister_handler(uint8_t vector) {
 }
 
 void isr_handler(struct registers* r) {
-    uint8_t int_number = r->int_number & 0xff;
-    if (int_number == PANIC_IPI_VECTOR) {
-        cli();
+    if (unlikely(r->int_number == PANIC_IPI_VECTOR)) {
+        disable_interrupts();
         for (;;) {
             hlt();
         }
     }
 
-    struct isr_table_entry* entry = &isrs[int_number];
+    struct isr_table_entry* entry = &isrs[r->int_number];
 
-    if (int_number < EXCEPTION_NUM - 1) {
-        if (!entry->handler) {
-            kpanic(r, false, "unhandled exception: %s", EXCEPTION_MESSAGES[int_number]);
-        }
-
-        entry->handler(r, entry->arg);
-    } else {
-        if (likely(entry->handler != NULL)) {
+    if (r->int_number < EXCEPTION_NUM) {
+        if (likely(entry->handler)) {
             entry->handler(r, entry->arg);
+        } else {
+            kpanic(r, false, "unhandled exception: %s", EXCEPTION_MESSAGES[r->int_number]);
         }
 
-        lapic_eoi();
+        goto end;
+    }
+
+    if (likely(entry->handler != NULL)) {
+        entry->handler(r, entry->arg);
+    }
+
+    lapic_eoi();
+
+end:
+    if (this_cpu()->scheduler.need_reschedule) {
+        scheduler_handle_preemption(r);
     }
 }

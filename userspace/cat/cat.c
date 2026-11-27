@@ -1,4 +1,5 @@
 #include <err.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,16 +11,41 @@
 static char* buf;
 
 static int do_cat(const char* filename, int fd) {
-    ssize_t nread;
-    while ((nread = read(fd, buf, BUFSIZE)) > 0) {
-        if (write(STDOUT_FILENO, buf, nread) != nread) {
-            err(EXIT_FAILURE, "write(stdout)");
-        }
-    }
+    for (;;) {
+        ssize_t nread = read(fd, buf, BUFSIZE);
 
-    if (nread < 0) {
-        warn("%s", filename);
-        return EXIT_FAILURE;
+        if (nread < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            warn("%s", filename);
+            return EXIT_FAILURE;
+        }
+
+        if (nread == 0) {
+            break;
+        }
+
+        ssize_t written = 0;
+
+        while (written < nread) {
+            ssize_t n = write(STDOUT_FILENO, buf + written, (size_t)(nread - written));
+
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+
+                err(EXIT_FAILURE, "write(stdout)");
+            }
+
+            if (n == 0) {
+                errx(EXIT_FAILURE, "write(stdout): no progress");
+            }
+
+            written += n;
+        }
     }
 
     return EXIT_SUCCESS;
@@ -61,7 +87,9 @@ int main(int argc, char* argv[]) {
             warn("cannot open '%s'", filename);
             ret = EXIT_FAILURE;
         } else {
-            ret |= do_cat(filename, fd);
+            if (do_cat(filename, fd) != EXIT_SUCCESS) {
+                ret = EXIT_FAILURE;
+            }
 
             if (fd != STDIN_FILENO) {
                 close(fd);

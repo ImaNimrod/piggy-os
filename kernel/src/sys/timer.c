@@ -1,187 +1,174 @@
 #include <cpu/asm.h>
+#include <cpu/isr.h>
+#include <cpu/lapic.h>
 #include <cpu/smp.h>
-#include <cpu/tsc.h>
-#include <dev/cmos.h>
-#include <dev/hpet.h>
-#include <dev/pvclock.h>
-#include <errno.h>
 #include <sys/timer.h>
 #include <utils/list.h>
 #include <utils/log.h>
 #include <utils/macros.h>
-#include <utils/spinlock.h>
-
-#define NS_PER_S 1000000000ULL
 
 struct timespec time_realtime;
 
-static uint64_t last_ticks;
-static struct timer_event* timer_event_list;
-static spinlock_t timer_event_list_lock;
+struct timer_source* timer_source;
 
-/*
- * Timer priority ranking is as follows:
- * 
- * 1. KVM pvclock
- * 2. Invariant TSC
- * 3. HPET
- *
- * The timing subsystem will select the best timer out of all available timers
- */
-static struct timer_driver* timer_drivers[] = {
-    &hpet_driver,
-    &pvclock_driver,
-    &tsc_driver,
-};
+static uint64_t initial_count;
+static uint64_t offset;
+static uint64_t last_ns;
 
-struct timespec timer_time_from_boot(void) {
-    uint64_t ticks = this_cpu()->timer_driver->ticks(this_cpu()->timer_info) - this_cpu()->timer_base_ticks + this_cpu()->timer_tick_offset;
-    uint64_t hz = this_cpu()->timer_info->hz;
-    if (hz == 0) {
-        return (struct timespec) {};
+static bool insert_timer(struct timer_event* event) {
+    struct timer_event** link = &this_cpu()->timer_event_list;
+
+    while (*link && (*link)->expiration_ns <= event->expiration_ns) {
+        link = &(*link)->next;
     }
 
-    time_t secs = ticks / hz;
-    time_t rem = ticks % hz;
-    time_t nsecs = (rem * NS_PER_S) / hz;
+    bool became_first = link == &this_cpu()->timer_event_list;
 
-    return (struct timespec) { secs, nsecs };
+    event->next = *link;
+    *link = event;
+
+    return became_first;
 }
 
-int timer_remove(struct timer_event* event) {
-    bool int_state = spinlock_acquire_irqsave(&timer_event_list_lock);
-    SLIST_REMOVE(timer_event_list, event, next);
-    spinlock_release_irqsave(&timer_event_list_lock, int_state);
+static void timer_irq_handler(struct registers* r, void* arg) {
+    (void) r;
+    (void) arg;
 
-    return 0;
+    //klog("timer irq\n");
+
+    for (;;) {
+        uint64_t now = timer_ns_since_boot();
+        timespec_add_ns(&time_realtime, now - last_ns);
+        last_ns = now;
+
+        bool int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
+
+        struct timer_event* event = this_cpu()->timer_event_list;
+        if (!event) {
+            spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+            return;
+        }
+
+        if (event->expiration_ns > now) {
+            uint64_t delta = event->expiration_ns - now;
+            lapic_timer_oneshot(TIMER_IRQ_VECTOR, delta);
+            //klog("timer: arm head=%p expiration=%llu now=%llu delta=%llu\n", event, event->expiration_ns, now, delta);
+            spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+            return;
+        }
+
+        atomic_store_explicit(&event->state, TIMER_STATE_RUNNING, memory_order_relaxed);
+
+        this_cpu()->timer_event_list = event->next;
+        event->next = NULL;
+
+        spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+
+        //klog("timer: event expired, enqueueing DPC %p\n", &event->dpc);
+        event->handler(event->arg);
+
+        if (event->repeat_ns) {
+            event->expiration_ns += event->repeat_ns;
+
+            int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
+
+            //klog("timer: repeat event=%p next_expiration=%llu head=%p\n", event, event->expiration_ns, this_cpu()->timer_event_list);
+            atomic_store_explicit(&event->state, TIMER_STATE_PENDING, memory_order_release);
+            insert_timer(event);
+
+            spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+        } else {
+            atomic_store_explicit(&event->state, TIMER_STATE_STOPPED, memory_order_release);
+        }
+
+        int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
+
+        struct timer_event* next = this_cpu()->timer_event_list;
+        if (next) {
+            now = timer_ns_since_boot();
+            uint64_t delta = next->expiration_ns > now ? next->expiration_ns - now : 1;
+            lapic_timer_oneshot(TIMER_IRQ_VECTOR, delta);
+        }
+
+        spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+    }
 }
 
-int timer_setup(struct timer_event* event, timer_callback_t callback, void* arg, const struct timespec* tp) {
-    event->callback = callback;
-    event->arg = arg;
-    event->ts = *tp;
+void timer_cancel(struct timer_event* event) {
+    timer_state_t state = atomic_load_explicit(&event->state, memory_order_acquire);
+    if (state != TIMER_STATE_PENDING) {
+        return;
+    }
+
+    bool int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
+
+    if (!atomic_compare_exchange_strong_explicit(&event->state, &state, TIMER_STATE_STOPPED, memory_order_acq_rel, memory_order_acquire)) {
+        spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+        return;
+    }
+
+    SLIST_REMOVE(this_cpu()->timer_event_list, event, next);
     event->next = NULL;
 
-    struct timespec boottime = timer_time_from_boot();
-    timespec_add(&event->ts, &boottime);
-
-    bool int_state = spinlock_acquire_irqsave(&timer_event_list_lock);
-    SLIST_PUSH_FRONT(timer_event_list, event, next);
-    spinlock_release_irqsave(&timer_event_list_lock, int_state);
-
-    return 0;
+    spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
 }
 
-void timer_update_timers(void) {
-    if (unlikely(last_ticks == 0)) {
-        last_ticks = this_cpu()->timer_base_ticks;
+void timer_setup(struct timer_event* event, timer_handler_t handler, void* arg, uint64_t ns, bool repeat) {
+    event->handler = handler;
+    event->arg = arg;
+    event->expiration_ns = timer_ns_since_boot() + ns;
+    event->repeat_ns = repeat ? ns : 0;
+
+    bool int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
+
+    atomic_store_explicit(&event->state, TIMER_STATE_PENDING, memory_order_release);
+
+    bool became_first = insert_timer(event);
+
+    if (became_first) {
+        uint64_t now = timer_ns_since_boot();
+        uint64_t delta = event->expiration_ns > now ? event->expiration_ns - now : 1;
+        lapic_timer_oneshot(TIMER_IRQ_VECTOR, delta);
     }
 
-    uint64_t current_ticks = this_cpu()->timer_driver->ticks(this_cpu()->timer_info);
-    struct timespec interval = { 0, (current_ticks - last_ticks) * 1000000000 / this_cpu()->timer_info->hz };
+    spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
+}
 
-    timespec_add(&time_realtime, &interval);
-
-    last_ticks = current_ticks;
-
-    struct timespec boottime = timer_time_from_boot();
-
-    struct timer_event* expired = NULL;
-
-    bool int_state = spinlock_acquire_irqsave(&timer_event_list_lock);
-
-    struct timer_event* iter;
-    struct timer_event* next;
-
-    for (iter = timer_event_list; iter; iter = next) {
-        next = iter->next;
-
-        if (timespec_greater(&boottime, &iter->ts)) {
-            SLIST_REMOVE(timer_event_list, iter, next);
-
-            iter->next = expired;
-            expired = iter;
-        }
+uint64_t timer_ns_since_boot(void) {
+    if (unlikely(!timer_source)) {
+        return 0;
     }
 
-    spinlock_release_irqsave(&timer_event_list_lock, int_state);
+    uint64_t ticks = timer_source->ticks() & timer_source->mask;
+    uint64_t elapsed = (ticks - initial_count) & timer_source->mask;
 
-    while (expired) {
-        struct timer_event* enext = expired->next;
-
-        expired->callback(expired->arg);
-
-        expired = enext;
-    }
+    return offset + ((elapsed * NS_PER_S) / timer_source->frequency);
 }
 
 void timer_wait_ns(uint64_t ns) {
-    uint64_t start_ticks = this_cpu()->timer_driver->ticks(this_cpu()->timer_info);
-    uint64_t target_ticks = start_ticks + ((ns * this_cpu()->timer_info->hz) / NS_PER_S);
+    uint64_t start_ns = timer_ns_since_boot();
 
-    while (this_cpu()->timer_driver->ticks(this_cpu()->timer_info) < target_ticks) {
+    while ((timer_ns_since_boot() - start_ns) < ns) {
         pause();
     }
 }
 
-void timer_early_percpu_init(void) {
-    struct timer_driver* early_driver = NULL;
-    int max_priority = -1;
+void timer_source_register(struct timer_source* source) {
+    if (!timer_source || source->priority > timer_source->priority) {
+        struct timer_source* old_source = timer_source;
+        timer_source = source;
 
-    for (size_t i = 0; i < SIZEOF_ARRAY(timer_drivers); i++) {
-        struct timer_driver* driver = timer_drivers[i];
-        if (!driver->bootstrap) {
-            continue;
+        if (old_source) {
+            uint64_t old_ticks = old_source->ticks() & old_source->mask;
+            offset = (old_ticks * S_TO_NS(1)) / old_source->frequency;
         }
 
-        if (max_priority < driver->priority && driver->check()) {
-            early_driver = driver;
-            max_priority = driver->priority;
-        }
+        initial_count = timer_source->ticks() & timer_source->mask;
     }
 
-    if (unlikely(!early_driver)) {
-        kpanic(NULL, false, "failed to find early timer driver");
-    }
-
-    struct timer_info* early_info = early_driver->init();
-
-    this_cpu()->timer_driver = early_driver;
-    this_cpu()->timer_info = early_info;
-    this_cpu()->timer_base_ticks = early_driver->ticks(early_info);
+    last_ns = timer_ns_since_boot();
 }
 
-void timer_percpu_init(void) {
-    struct timer_driver* old_driver = this_cpu()->timer_driver;
-    struct timer_info* old_info = this_cpu()->timer_info;
-
-    struct timer_driver* new_driver = old_driver;
-    int max_priority = old_driver->priority;
-
-    for (size_t i = 0; i < SIZEOF_ARRAY(timer_drivers); i++) {
-        struct timer_driver* driver = timer_drivers[i];
-        if (max_priority < driver->priority && driver->check()) {
-            new_driver = driver;
-            max_priority = driver->priority;
-        }
-    }
-
-    if (new_driver == old_driver) {
-        return;
-    }
-
-    uint64_t old_base_ticks = this_cpu()->timer_base_ticks;
-
-    struct timer_info* new_info = new_driver->init();
-
-    this_cpu()->timer_driver = new_driver;
-    this_cpu()->timer_info = new_info;
-    this_cpu()->timer_base_ticks = new_driver->ticks(new_info);
-
-    uint64_t old_ticks = old_driver->ticks(old_info);
-    uint64_t delta_ticks = old_ticks - old_base_ticks;
-
-    uint64_t old_ns = (delta_ticks * NS_PER_S) / old_info->hz;
-
-    this_cpu()->timer_tick_offset = (old_ns * new_info->hz) / NS_PER_S;
+void timer_init(void) {
+    isr_register_handler(TIMER_IRQ_VECTOR, timer_irq_handler, NULL);
 }

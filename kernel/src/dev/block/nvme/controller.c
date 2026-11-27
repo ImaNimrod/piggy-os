@@ -116,13 +116,13 @@ bool run_command(struct queue_pair* queue_pair, struct entry_pair* entry_pair) {
 
     queue_pair->submission.index %= queue_pair->submission.entry_count;
 
-    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, true);
+    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, false);
 
     spinlock_release_irqsave(&queue_pair->lock, int_state);
-
     mmio_write32(queue_pair->submission.doorbell, queue_pair->submission.index);
 
     scheduler_yield();
+
     return entry_pair->completion.status == 0;
 }
 
@@ -178,7 +178,7 @@ static void nvme_irq_handler(struct registers* r, void* arg) {
 
     struct queue_pair* queue_pair = arg;
 
-    bool int_state = spinlock_acquire_irqsave(&queue_pair->lock);
+    spinlock_acquire(&queue_pair->lock);
 
     struct completion_entry* queue = queue_pair->completion.address;
 
@@ -204,7 +204,7 @@ static void nvme_irq_handler(struct registers* r, void* arg) {
         mmio_write32(queue_pair->completion.doorbell, queue_pair->completion.index);
     }
 
-    spinlock_release_irqsave(&queue_pair->lock, int_state);
+    spinlock_release(&queue_pair->lock);
 }
 
 static void nvme_init(struct pci_device* pci_dev) {
@@ -221,7 +221,7 @@ static void nvme_init(struct pci_device* pci_dev) {
     pci_set_command_flags(pci_dev, PCI_COMMAND_FLAG_MEMORY_SPACE | PCI_COMMAND_FLAG_BUSMASTER | PCI_COMMAND_FLAG_INTX_DISABLE, true);
     pci_set_command_flags(pci_dev, PCI_COMMAND_FLAG_IO_SPACE, false);
 
-    struct nvme_bar* nvme_bar = (void*) (bar0.addr + HIGH_VMA);
+    volatile struct nvme_bar* nvme_bar = (void*) (bar0.addr + HIGH_VMA);
 
     uint32_t vs = mmio_read32(&nvme_bar->vs);
     uint16_t major = (vs >> 16) & 0xffff;

@@ -247,10 +247,9 @@ void cmos_init(void) {
     }
 
     time_t timestamp = cmos_get_rtc_timestamp();
+    time_realtime.tv_sec = cmos_get_rtc_timestamp();
 
-    time_realtime.tv_sec = timestamp;
-    struct timespec ts = timer_time_from_boot();
-    timespec_add(&time_realtime, &ts);
+    timespec_add_ns(&time_realtime, timer_ns_since_boot());
 
     klog("[cmos] initialized RTC (timestamp: %lu)\n", timestamp);
 }

@@ -88,6 +88,7 @@ static syscall_handler_t syscall_table[] = {
     [SYS_THREADNEW]     = sys_threadnew,
     [SYS_THREADEXIT]    = sys_threadexit,
     [SYS_GETTID]        = sys_gettid,
+    [SYS_YIELD]         = sys_yield,
     [SYS_OPEN]          = sys_open,
     [SYS_MKDIR]         = sys_mkdir,
     [SYS_RENAME]        = sys_rename,
@@ -145,11 +146,11 @@ static syscall_handler_t syscall_table[] = {
 };
 
 void syscall_handler(struct registers* r) {
-    signal_handle_pending(r);
-
-    if (r->rax >= SIZEOF_ARRAY(syscall_table)) {
+    if (unlikely(r->rax >= SIZEOF_ARRAY(syscall_table))) {
         r->rax = -ENOSYS;
     } else {
         syscall_table[r->rax](r);
     }
+
+    signal_handle_pending(r);
 }

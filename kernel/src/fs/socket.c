@@ -42,6 +42,8 @@ struct rtentry {
     uint32_t metric;
 };
 
+static ssize_t socket_read(struct vfs_node* node, void* buf, size_t count, off_t offset, int flags);
+static ssize_t socket_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags);
 static int socket_ioctl(struct vfs_node* node, int request, void* argp);
 static int socket_truncate(struct vfs_node* node, off_t length);
 static short socket_poll(struct vfs_node* node, short events, struct poll_table* pt);
@@ -53,6 +55,8 @@ static int socket_unlock(struct vfs_node* node);
 static void socket_inactive(struct vfs_node* node);
 
 static struct vfs_node_ops socket_node_ops = {
+    .read = socket_read,
+    .write = socket_write,
     .ioctl = socket_ioctl,
     .truncate = socket_truncate,
     .poll = socket_poll,
@@ -65,6 +69,22 @@ static struct vfs_node_ops socket_node_ops = {
 };
 
 static _Atomic(ino_t) inode_counter = 1;
+
+static ssize_t socket_read(struct vfs_node* node, void* buf, size_t count, off_t offset, int flags) {
+    (void) offset;
+    (void) flags;
+
+    struct socket_node* snode = (struct socket_node*) node;
+    return snode->sockops->recv(snode, buf, count, NULL, 0);
+}
+
+static ssize_t socket_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags) {
+    (void) offset;
+    (void) flags;
+
+    struct socket_node* snode = (struct socket_node*) node;
+    return snode->sockops->send(snode, buf, count, NULL, 0);
+}
 
 static int socket_ioctl(struct vfs_node* node, int request, void* argp) {
     struct socket_node* snode = (struct socket_node*) node;
@@ -175,11 +195,18 @@ static int socket_ioctl(struct vfs_node* node, int request, void* argp) {
 
             switch (request) {
                 case SIOCGIFFLAGS:
-                    ifr.ifr_flags = netif->flags;
+                    ifr.ifr_flags = atomic_load_explicit(&netif->flags, memory_order_relaxed);
                     ret = USER_MEMCPY_MAYBE_TO_USER(argp, &ifr, sizeof(ifr));
                     break;
                 case SIOCSIFFLAGS:
-                    netif->flags = ifr.ifr_flags;
+                    short requested = ifr.ifr_flags;
+                    short old = atomic_load_explicit(&netif->flags, memory_order_relaxed);
+
+                    short desired;
+                    do {
+                        desired = old | requested;
+                    } while (!atomic_compare_exchange_weak_explicit(&netif->flags, &old, desired, memory_order_relaxed, memory_order_relaxed));
+
                     break;
                 case SIOCGIFMTU:
                     ifr.ifr_mtu = netif->mtu;
@@ -400,18 +427,5 @@ int socket_create(int family, int type, int protocol, struct vfs_node** ret) {
     node->stat.st_atim = node->stat.st_mtim = node->stat.st_ctim = time_realtime;
 
     *ret = (struct vfs_node*) node;
-    return 0;
-}
-
-int socket_shutdown(struct socket_node* snode, int how) {
-    if (how & ~SHUT_RDWR) {
-        return -EINVAL;
-    }
-
-    mutex_acquire(&snode->mutex);
-
-    snode->shutdown |= how;
-
-    mutex_release(&snode->mutex);
     return 0;
 }

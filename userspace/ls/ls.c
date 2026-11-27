@@ -5,6 +5,7 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <locale.h>
 #include <stdio.h> 
@@ -37,6 +38,8 @@ enum {
     LINK_DEREF_MODE_ALL,
 };
 
+typedef int (*sort_fn)(const void*, const void*);
+
 static bool filter_all(const char* name);
 static bool filter_almost_all(const char* name);
 static bool filter_default(const char* name);
@@ -45,13 +48,13 @@ static void output_columns(struct directory_listing* listing);
 static void output_long(struct directory_listing* listing);
 static void output_oneline(struct directory_listing* listing);
 
-static int sort_name(struct directory_entry** entry1, struct directory_entry** entry2);
-static int sort_size(struct directory_entry** entry1, struct directory_entry** entry2);
-static int sort_time(struct directory_entry** entry1, struct directory_entry** entry2);
+static int sort_name(const void* a, const void* b);
+static int sort_size(const void* a, const void* b);
+static int sort_time(const void* a, const void* b);
 
 static bool (*filter)(const char*) = filter_default;
 static void (*output)(struct directory_listing*) = output_oneline;
-static int (*sort)(struct directory_entry**, struct directory_entry**) = sort_name;
+static sort_fn sort = sort_name;
 
 static bool colors = false;
 static int deref_mode = LINK_DEREF_MODE_NONE;
@@ -71,26 +74,27 @@ static inline char get_mode_indicator(mode_t mode) {
         case S_IFLNK:
             return 'l';
         case S_IFIFO:
-            return 'f';
+            return 'p';
         case S_IFSOCK:
             return 's';
         default:
-            __builtin_unreachable();
+            return '?';
     }
 }
 
-static inline char get_mode_suffix(mode_t mode) {
+static inline const char* get_mode_suffix(mode_t mode) {
     if (!print_mode_suffix) {
-        return '\0';
+        return "";
     }
 
     if (S_ISDIR(mode)) {
-        return '/';
-    } else if (S_ISSOCK(mode)) {
-        return '=';
+        return "/";
+    }
+    if (S_ISSOCK(mode)) {
+        return "=";
     }
 
-    return '\0';
+    return "";
 }
 
 static void add_entry(struct directory_listing* listing, int dirfd, char* entry_name, bool deref_link) {
@@ -112,7 +116,7 @@ static void add_entry(struct directory_listing* listing, int dirfd, char* entry_
     }
 
     if (S_ISLNK(entry->stat.st_mode) && output == output_long) {
-        entry->link_target = malloc(PATH_MAX);
+        entry->link_target = malloc(PATH_MAX + 1);
         if (!entry->link_target) {
             errx(EXIT_FAILURE, "malloc");
         }
@@ -136,13 +140,15 @@ static void add_entry(struct directory_listing* listing, int dirfd, char* entry_
             listing->capacity = 4;
         }
 
-        struct directory_entry** new_entries = reallocarray(listing->entries, listing->capacity, 2 * sizeof(struct directory_entry*));
+        size_t new_capacity = listing->capacity ? listing->capacity * 2 : 4;
+
+        struct directory_entry** new_entries = reallocarray(listing->entries, new_capacity, sizeof(struct directory_entry*));
         if (!new_entries) {
-            errx(EXIT_FAILURE, "reallocarray");
+            err(EXIT_FAILURE, "reallocarray");
         }
 
         listing->entries = new_entries;
-        listing->capacity *= 2;
+        listing->capacity = new_capacity;
     }
 
     listing->entries[listing->count++] = entry;
@@ -248,7 +254,7 @@ static void output_columns(struct directory_listing* listing) {
             char* post;
             get_color(entry->stat.st_mode, &pre, &post);
 
-            printf("%s%s%s%c%*s%c", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode),
+            printf("%s%s%s%s%*s%c", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode),
                     (int) (name_field_length - strlen(entry->name)), "", column == columns - 1 ? '\n' : ' ');
         }
     }
@@ -266,16 +272,20 @@ static void output_long(struct directory_listing* listing) {
     for (size_t i = 0; i < listing->count; i++) {
         entry = listing->entries[i];
 
-        int length = snprintf(NULL, 0, "%lu", entry->stat.st_size);
+        int length = snprintf(NULL, 0, "%jd", (intmax_t) entry->stat.st_size);
         if (length > size_field_length) {
             size_field_length = length;
         }
 
         time_t time = entry->stat.st_mtim.tv_sec;
-        struct tm* tm = localtime(&time);
+
+        struct tm tm;
+        if (!localtime_r(&time, &tm)) {
+            err(EXIT_FAILURE, "localtime_r");
+        }
 
         length = strftime(date_buffer, sizeof(date_buffer),
-                (now - SIX_MONTHS >= time || time > now) ? OLD_TIME_FORMAT : RECENT_TIME_FORMAT, tm);
+                (now - SIX_MONTHS >= time || time > now) ? OLD_TIME_FORMAT : RECENT_TIME_FORMAT, &tm);
 
         if (length > date_field_length) {
             date_field_length = length;
@@ -287,7 +297,7 @@ static void output_long(struct directory_listing* listing) {
 
         putchar(get_mode_indicator(entry->stat.st_mode));
 
-        printf(" %*lu ", size_field_length, entry->stat.st_size);
+        printf(" %*jd ", size_field_length, (intmax_t) entry->stat.st_size);
 
         time_t time = entry->stat.st_mtim.tv_sec;
         struct tm* tm = localtime(&time);
@@ -303,7 +313,7 @@ static void output_long(struct directory_listing* listing) {
         char* post;
         get_color(entry->stat.st_mode, &pre, &post);
 
-        printf("%s%s%s%c", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode));
+        printf("%s%s%s%s", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode));
 
         if (entry->link_target) {
             printf(" -> %s", entry->link_target);
@@ -322,20 +332,20 @@ static void output_oneline(struct directory_listing* listing) {
         char* post;
         get_color(entry->stat.st_mode, &pre, &post);
 
-        printf("%s%s%s%c\n", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode));
+        printf("%s%s%s%s\n", pre, entry->name, post, get_mode_suffix(entry->stat.st_mode));
     }
 }
 
 static void print_listing(struct directory_listing* listing) {
     if (!unsorted) {
-        qsort(listing->entries, listing->count, sizeof(struct directory_entry*), (int (*)(const void*, const void*)) sort);
+        qsort(listing->entries, listing->count, sizeof(struct directory_entry*), sort);
     }
 
     output(listing);
 }
 
 static int read_entries(const char* path, struct directory_listing* listing) {
-    int fd = open(path, O_DIRECTORY);
+    int fd = open(path, O_RDONLY | O_DIRECTORY);
     if (fd < 0) {
         warn("cannot access '%s'", path);
         return EXIT_FAILURE;
@@ -365,11 +375,17 @@ static int read_entries(const char* path, struct directory_listing* listing) {
     return EXIT_SUCCESS;
 }
 
-static int sort_name(struct directory_entry** entry1, struct directory_entry** entry2) {
+static int sort_name(const void* a, const void* b) {
+    const struct directory_entry* const* entry1 = a;
+    const struct directory_entry* const* entry2 = b;
+
     return strcoll((*entry1)->name, (*entry2)->name);
 }
 
-static int sort_size(struct directory_entry** entry1, struct directory_entry** entry2) {
+static int sort_size(const void* a, const void* b) {
+    const struct directory_entry* const* entry1 = a;
+    const struct directory_entry* const* entry2 = b;
+
     off_t size1 = (*entry1)->stat.st_size;
     off_t size2 = (*entry2)->stat.st_size;
 
@@ -382,7 +398,10 @@ static int sort_size(struct directory_entry** entry1, struct directory_entry** e
     return sort_name(entry1, entry2);
 }
 
-static int sort_time(struct directory_entry** entry1, struct directory_entry** entry2) {
+static int sort_time(const void* a, const void* b) {
+    const struct directory_entry* const* entry1 = a;
+    const struct directory_entry* const* entry2 = b;
+
     struct timespec ts1 = (*entry1)->stat.st_mtim;
     struct timespec ts2 = (*entry2)->stat.st_mtim;
 
@@ -465,10 +484,13 @@ int main(int argc, char* argv[]) {
     int ret = EXIT_SUCCESS;
 
     if (argc == 0) {
-        struct directory_listing listing;
+        struct directory_listing listing = {};
         ret = read_entries(".", &listing);
+
         print_listing(&listing);
+
         free_listing(&listing);
+        free(listing.entries);
         return ret;
     }
 

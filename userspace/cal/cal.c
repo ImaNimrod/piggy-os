@@ -2,6 +2,8 @@
 
 #include <err.h>
 #include <errno.h>
+#include <limits.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +27,7 @@ static inline bool is_leap(int year) {
 
 static inline int days_in_month(int month, int year) {
     if (month == 1) {
-        return is_leap(year + 1900) ? 29 : 28;
+        return is_leap(year) ? 29 : 28;
     }
 
     return days_in_months[month];
@@ -58,7 +60,10 @@ static void print_calendars(const struct tm* today, struct tm* target, int count
     struct tm* timeinfo[count];
 
     for (int i = 0; i < count; i++) {
-        target_time = mktime(target);
+        if ((target_time = mktime(target)) == (time_t) -1) {
+            err(EXIT_FAILURE, "mktime");
+        }
+
         if (!localtime_r(&target_time, &actual[i])) {
             err(EXIT_FAILURE, "localtime_r");
         }
@@ -101,10 +106,20 @@ static void print_calendars(const struct tm* today, struct tm* target, int count
         }
     }
 
-    int maybe_stop = 0;
+    int completed = 0;
 
-    while (maybe_stop < count) {
+    while (completed < count) {
         for (int i = 0; i < count; ++i) {
+            if (mday[i] > dim[i]) {
+                if (i + 1 != count) {
+                    spaces(22);
+                } else {
+                    putchar('\n');
+                }
+
+                continue;
+            }
+
             if (mday[i] == 1) {
                 spaces(wday[i] * 3);
             }
@@ -140,8 +155,8 @@ static void print_calendars(const struct tm* today, struct tm* target, int count
                 printf("\n");
             }
 
-            if (mday[i] > dim[i]) {
-                maybe_stop++;
+            if (mday[i] == dim[i] + 1) {
+                completed++;
             }
         }
 	}
@@ -153,6 +168,8 @@ static void usage(void) {
 }
 
 int main(int argc, char *argv[]) {
+    setlocale(LC_TIME, "");
+
     int mode = MODE_DEFAULT;
     int month_count = 1;
 
@@ -168,11 +185,13 @@ int main(int argc, char *argv[]) {
             case 'n':
                 errno = 0;
 
-                month_count = strtol(optarg, &end_ptr, 10);
-                if (errno != 0 || month_count <= 0 || optarg == end_ptr) {
+                long value = strtol(optarg, &end_ptr, 10);
+                if (errno != 0 || optarg == end_ptr || *end_ptr || value <= 0 || value > INT_MAX) {
                     warnx("invalid month count: '%s'", optarg);
                     usage();
                 }
+
+                month_count = (int) value;
                 break;
             case 'y':
                 month_count = 12;
@@ -196,9 +215,14 @@ int main(int argc, char *argv[]) {
     }
 
     time_t now = time(NULL);
+    if (now == (time_t) -1) {
+        err(EXIT_FAILURE, "time");
+    }
 
     struct tm today;
-    localtime_r(&now, &today);
+    if (!localtime_r(&now, &today)) {
+        err(EXIT_FAILURE, "localtime_r");
+    }
 
     struct tm target = {};
     target.tm_year = today.tm_year;
@@ -231,7 +255,7 @@ int main(int argc, char *argv[]) {
         errno = 0;
 
         long month = strtol(argv[0], &end1, 10);
-        if (errno != 0 || month <= 0 || month > 12 || argv[0] == end1) {
+        if (errno != 0 || argv[0] == end1 || *end1 || month <= 0 || month > 12) {
             warnx("invalid month: '%s'", argv[0]);
             usage();
         }
@@ -239,13 +263,13 @@ int main(int argc, char *argv[]) {
         errno = 0;
 
         long year = strtol(argv[1], &end2, 10);
-        if (errno != 0 || year <= 0 || argv[1] == end2) {
+        if (errno != 0 || argv[1] == end2 || *end2 || year <= 0 || year > INT_MAX) {
             warnx("invalid year: '%s'", argv[1]);
             usage();
         }
 
-        target.tm_mon = month - 1;
-        target.tm_year = year - 1900;
+        target.tm_mon = (int) month - 1;
+        target.tm_year = (int) year - 1900;
     }
 
     if (mode == MODE_YEAR && !explicit_date) {

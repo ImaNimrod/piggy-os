@@ -9,7 +9,9 @@
 #define ISA_IRQ_NUM     16
 #define ISR_NUM         256
 
-#define PANIC_IPI_VECTOR 255
+#define RESCHEDULE_REQUEST_IPI  251
+#define TLB_SHOOTDOWN_IPI       252
+#define PANIC_IPI_VECTOR        255
 
 struct registers {
     uint64_t r15;
@@ -35,6 +37,8 @@ struct registers {
     uint64_t rsp;
     uint64_t ss;
 } __attribute__((packed));
+
+static_assert(sizeof(struct registers) == 176);
 
 typedef void (*isr_handler_t)(struct registers*, void*);
 

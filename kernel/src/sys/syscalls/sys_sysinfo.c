@@ -17,7 +17,9 @@ void sys_sysinfo(struct registers* r) {
         .machine = "x86_64",
     };
 
+    spinlock_acquire(&hostname_lock);
     strncpy(info.hostname, hostname, sizeof(info.hostname));
+    spinlock_release(&hostname_lock);
 
     r->rax = user_memcpy_to_user(buf, &info, sizeof(info));
 }

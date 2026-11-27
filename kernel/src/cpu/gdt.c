@@ -2,10 +2,12 @@
 #include <cpu/smp.h>
 #include <utils/string.h>
 
-struct gdt_ptr {
+struct gdtr {
     uint16_t limit;
     uint64_t base;
 } __attribute__((packed));
+
+static_assert(sizeof(struct gdtr) == 10);
 
 static struct gdt template = {
     .null = {},
@@ -40,7 +42,7 @@ void gdt_reload(void) {
         .base_upper32 = (uint32_t) (tss_addr >> 32),
     };
 
-    struct gdt_ptr gdtr = {
+    struct gdtr gdtr = {
         sizeof(struct gdt) - 1,
         (uint64_t) &this_cpu()->gdt,
     };
@@ -57,7 +59,7 @@ void gdt_reload(void) {
         "mov %%ax, %%ds;"
         "mov %%ax, %%es;"
         "mov %%ax, %%ss;"
-        "pushq $0x8;"
+        "pushq $0x08;"
         "pushq $.reload;"
         "retfq;"
         ".reload:"

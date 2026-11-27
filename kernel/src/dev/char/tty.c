@@ -133,8 +133,8 @@ static size_t input_buf_index;
 static bool input_buf_flushed;
 
 static struct wait_queue read_wq;
-static mutex_t read_mutex;
-static mutex_t write_mutex;
+static spinlock_t read_mutex;
+static spinlock_t write_mutex;
 static mutex_t tty_mutex;
 
 static const char crnl[2] = { '\r', '\n' };
@@ -160,9 +160,9 @@ static inline void do_backspace(void) {
 }
 
 static void internal_write(const char* buf, size_t count) {
-    mutex_acquire(&write_mutex);
+    spinlock_acquire(&write_mutex);
     flanterm_write(fb_context, buf, count);
-    mutex_release(&write_mutex);
+    spinlock_release(&write_mutex);
 }
 
 static ssize_t tty_read(dev_t dev, void* buf, size_t count, off_t offset, int flags) {
@@ -172,13 +172,17 @@ static ssize_t tty_read(dev_t dev, void* buf, size_t count, off_t offset, int fl
 
     ssize_t ret;
 
-    mutex_acquire(&read_mutex);
+    bool int_state = spinlock_acquire_irqsave(&read_mutex);
 
     while (input_buf_index == 0) {
-        if ((ret = wait_queue_wait_mutex(&read_wq, &read_mutex, true)) < 0) {
-            mutex_release(&read_mutex);
+        spinlock_release_irqsave(&read_mutex, int_state);
+
+        if ((ret = wait_queue_wait(&read_wq, true)) < 0) {
+            spinlock_release_irqsave(&read_mutex, int_state);
             return ret;
         }
+
+        int_state = spinlock_acquire_irqsave(&read_mutex);
     }
 
     size_t max_to_copy = MIN(count, input_buf_index);
@@ -193,14 +197,14 @@ static ssize_t tty_read(dev_t dev, void* buf, size_t count, off_t offset, int fl
     }
 
     if ((ret = USER_MEMCPY_MAYBE_TO_USER(buf, input_buf, to_copy)) < 0) {
-        mutex_release(&read_mutex);
+        spinlock_release_irqsave(&read_mutex, int_state);
         return ret;
     }
 
     memmove(input_buf, input_buf + to_copy, input_buf_index - to_copy);
     input_buf_index -= to_copy;
 
-    mutex_release(&read_mutex);
+    spinlock_release_irqsave(&read_mutex, int_state);
     return to_copy;
 }
 
@@ -300,7 +304,7 @@ static short tty_poll(dev_t dev, short events, struct poll_table* pt) {
     short revents = 0;
 
     if (events & POLLIN) {
-        mutex_acquire(&read_mutex);
+        bool int_state = spinlock_acquire_irqsave(&read_mutex);
 
         if (input_buf_index > 0) {
             revents |= POLLIN;
@@ -308,7 +312,7 @@ static short tty_poll(dev_t dev, short events, struct poll_table* pt) {
             poll_table_add(pt, &read_wq);
         }
 
-        mutex_release(&read_mutex);
+        spinlock_release_irqsave(&read_mutex, int_state);
     }
 
     if (events & POLLOUT) {
@@ -343,7 +347,7 @@ void tty_add_char(char c) {
         c = '\r';
     }
 
-    mutex_acquire(&read_mutex);
+    bool int_state = spinlock_acquire_irqsave(&read_mutex);
 
     bool force_echo = false;
     bool should_wake = false;
@@ -430,7 +434,7 @@ void tty_add_char(char c) {
     }
 
 end:
-    mutex_release(&read_mutex);
+    spinlock_release_irqsave(&read_mutex, int_state);
 
     if (should_wake) {
         wait_queue_wake_all(&read_wq);
@@ -448,8 +452,8 @@ void tty_init(void) {
     }
 
     wait_queue_init(&read_wq);
-    mutex_init(&read_mutex);
-    mutex_init(&write_mutex);
+    spinlock_init(&read_mutex);
+    spinlock_init(&write_mutex);
     mutex_init(&tty_mutex);
 
     termios.c_iflag = ICRNL | IXON;

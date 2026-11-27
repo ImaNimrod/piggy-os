@@ -1,3 +1,4 @@
+#include <cpu/asm.h>
 #include <cpu/smp.h>
 #include <utils/log.h>
 #include <utils/mutex.h>

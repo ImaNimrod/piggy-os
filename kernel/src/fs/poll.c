@@ -5,7 +5,7 @@
 #include <sys/timer.h>
 #include <utils/macros.h>
 
-static void timer_callback(void* arg) {
+static void timer_handler(void* arg) {
     struct thread* thread = arg;
     scheduler_wakeup(thread, -ETIMEDOUT);
 }
@@ -47,11 +47,7 @@ int poll_table_wait(struct poll_table* pt, const struct timespec* timeout) {
     struct timer_event event;
 
     if (timeout) {
-        int ret = timer_setup(&event, timer_callback, this_cpu()->scheduler.current_thread, timeout);
-        if (ret < 0) {
-            return ret;
-        }
-
+        timer_setup(&event, timer_handler, this_cpu()->scheduler.current_thread, timespec_to_ns(timeout), false);
         timer_created = true;
     }
 
@@ -68,7 +64,7 @@ int poll_table_wait(struct poll_table* pt, const struct timespec* timeout) {
     }
 
     if (timer_created) {
-        timer_remove(&event);
+        timer_cancel(&event);
     }
 
     return ret;

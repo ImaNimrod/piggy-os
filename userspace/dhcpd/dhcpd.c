@@ -157,10 +157,17 @@ static inline struct timespec timespec_sub(struct timespec a, struct timespec b)
     return result;
 }
 
+static void apply_config(struct dhcp_context* ctx);
+static void bind_lease(struct dhcp_context* ctx, struct dhcp_lease* lease);
+static void build_pollfds(struct dhcp_context* contexts, struct pollfd* fds, size_t count);
+static struct timespec calculate_timeout(struct dhcp_context* contexts, size_t count);
+static void process_timers(struct dhcp_context* contexts, size_t count);
+static void receive(struct dhcp_context* ctx);
 static void send_discover(struct dhcp_context* ctx);
 static void send_rebind(struct dhcp_context* ctx);
 static void send_renew(struct dhcp_context* ctx);
 static void send_request(struct dhcp_context* ctx);
+static void unbind_lease(struct dhcp_context* ctx);
 
 static void apply_config(struct dhcp_context* ctx) {
     struct ifreq ifr = {};
@@ -236,7 +243,7 @@ static void bind_lease(struct dhcp_context* ctx, struct dhcp_lease* lease) {
         err(EXIT_FAILURE, "clock_gettime(CLOCK_MONOTONIC)");
     }
 
-    // RFC deadline
+    // RFC deadline defaults
     if (ctx->lease.renewal_seconds == 0) {
         ctx->lease.renewal_seconds = ctx->lease.lease_seconds / 2;
     }
@@ -288,7 +295,7 @@ static struct timespec calculate_timeout(struct dhcp_context* contexts, size_t c
     }
 
     if (!have_deadline) {
-        return (struct timespec) { .tv_sec = 30 };
+        return (struct timespec) { .tv_sec = 60 };
     }
 
     return timespec_sub(earliest, now);
@@ -317,8 +324,7 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                 send_discover(ctx);
                 ctx->retries++;
 
-                ctx->deadline = now;
-                ctx->deadline.tv_sec += 1;
+                ctx->deadline = timespec_add_seconds(now, 1);
                 break;
             case STATE_REQUESTING:
                 if (!timespec_expired(now, ctx->deadline)) {
@@ -333,8 +339,7 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                 send_request(ctx);
                 ctx->retries++;
 
-                ctx->deadline = now;
-                ctx->deadline.tv_sec += 1;
+                ctx->deadline = timespec_add_seconds(now, 1);
                 break;
             case STATE_BOUND:
                 if (timespec_expired(now, ctx->expiry_deadline)) {
@@ -342,16 +347,10 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                     ctx->state = STATE_SELECTING;
                     ctx->xid = (uint32_t) rand();
 
-                    if (ctx->max_retries && ctx->retries >= ctx->max_retries) {
-                        ctx->state = STATE_FAILED;
-                        break;
-                    }
-
                     send_discover(ctx);
                     ctx->retries++;
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                     break;
                 }
 
@@ -362,8 +361,7 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
 
                     send_renew(ctx);
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                 }
 
                 break;
@@ -373,16 +371,10 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                     ctx->state = STATE_SELECTING;
                     ctx->xid = (uint32_t) rand();
 
-                    if (ctx->max_retries && ctx->retries >= ctx->max_retries) {
-                        ctx->state = STATE_FAILED;
-                        break;
-                    }
-
                     send_discover(ctx);
                     ctx->retries++;
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                     break;
                 }
 
@@ -393,8 +385,7 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
 
                     send_rebind(ctx);
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                     break;
                 }
 
@@ -407,8 +398,7 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                     send_renew(ctx);
                     ctx->retries++;
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                 }
 
                 break;
@@ -418,19 +408,12 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                     ctx->state = STATE_SELECTING;
                     ctx->xid = (uint32_t) rand();
 
-                    free(ctx->lease.dns);
-                    memset(&ctx->lease, 0, sizeof(ctx->lease));
-
-                    if (ctx->max_retries && ctx->retries >= ctx->max_retries) {
-                        ctx->state = STATE_FAILED;
-                        break;
-                    }
+                    unbind_lease(ctx);
 
                     send_discover(ctx);
                     ctx->retries++;
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                     break;
                 }
 
@@ -443,12 +426,16 @@ static void process_timers(struct dhcp_context* contexts, size_t count) {
                     send_rebind(ctx);
                     ctx->retries++;
 
-                    ctx->deadline = now;
-                    ctx->deadline.tv_sec += 1;
+                    ctx->deadline = timespec_add_seconds(now, 1);
                 }
 
                 break;
             case STATE_FAILED:
+                if (ctx->sockfd >= 0) {
+                    close(ctx->sockfd);
+                    ctx->sockfd = -1;
+                }
+
                 break;
         }
     }
@@ -466,8 +453,16 @@ static void receive(struct dhcp_context* ctx) {
         return;
     }
 
+    if ((size_t) n < offsetof(struct dhcp_packet, options)) {
+        return;
+    }
+
     struct dhcp_packet* pkt = (void*) buf;
-    if (pkt->op != BOOTREPLY) {
+    if (pkt->op != BOOTREPLY || ntohl(pkt->magic) != MAGIC_COOKIE) {
+        return;
+    }
+
+    if (pkt->htype != 1 || pkt->hlen != 6) {
         return;
     }
 
@@ -475,7 +470,12 @@ static void receive(struct dhcp_context* ctx) {
         return;
     }
 
+    if (memcmp(pkt->chaddr, ctx->mac, 6) != 0) {
+        return;
+    }
+
     uint8_t message_type = 0;
+    bool have_server_id = false;
 
     struct dhcp_lease lease = {};
 
@@ -488,7 +488,7 @@ static void receive(struct dhcp_context* ctx) {
     uint8_t* opt = pkt->options;
     uint8_t* end = buf + n;
 
-    while (opt < end && *opt != DHCP_OPTION_END) {
+    while (opt < end) {
         uint8_t code = *opt++;
         if (code == 0) {
             continue;
@@ -498,13 +498,22 @@ static void receive(struct dhcp_context* ctx) {
             break;
         }
 
-        uint8_t len  = *opt++;
-        if (opt + len > end) {
-            break;
+        if (opt >= end) {
+            return;
+        }
+
+        uint8_t len = *opt++;
+
+        if ((size_t) (end - opt) < len) {
+            return;
         }
 
         switch (code) {
             case DHCP_OPTION_MESSAGE_TYPE:
+                if (len != 1) {
+                    return;
+                }
+
                 message_type = opt[0];
                 break;
             case DHCP_OPTION_SUBNET_MASK:
@@ -520,34 +529,44 @@ static void receive(struct dhcp_context* ctx) {
             case DHCP_OPTION_IP_LEASE_TIME:
                 if (len == 4) {
                     memcpy(&lease.lease_seconds, opt, 4);
+                    lease.lease_seconds = ntohl(lease.lease_seconds);
                 }
-                lease.lease_seconds = ntohl(lease.lease_seconds);
                 break;
             case DHCP_OPTION_RENEWAL_TIME:
                 if (len == 4) {
                     memcpy(&lease.renewal_seconds, opt, 4);
+                    lease.renewal_seconds = ntohl(lease.renewal_seconds);
                 }
-                lease.renewal_seconds = ntohl(lease.renewal_seconds);
                 break;
             case DHCP_OPTION_REBIND_TIME:
                 if (len == 4) {
                     memcpy(&lease.rebind_seconds, opt, 4);
+                    lease.rebind_seconds = ntohl(lease.rebind_seconds);
                 }
-                lease.rebind_seconds = ntohl(lease.rebind_seconds);
                 break;
             case DHCP_OPTION_DNS:
-                lease.dns_count = len / 4;
-
-                lease.dns = malloc(lease.dns_count * sizeof(uint32_t));
-                if (!lease.dns) {
-                    errx(EXIT_FAILURE, "malloc");
+                if (len == 0 || len % sizeof(uint32_t) != 0) {
+                    return;
                 }
 
-                memcpy(lease.dns, opt, lease.dns_count * sizeof(uint32_t));
+                size_t count = len / sizeof(uint32_t);
+
+                uint32_t* dns = reallocarray(lease.dns, lease.dns_count + count, sizeof(*dns));
+                if (!dns) {
+                    free(lease.dns);
+                    err(EXIT_FAILURE, "reallocarray");
+                }
+
+                lease.dns = dns;
+
+                memcpy(&lease.dns[lease.dns_count], opt, len);
+
+                lease.dns_count += count;
                 break;
             case DHCP_OPTION_SERVER_ID:
                 if (len == 4) {
                     memcpy(&lease.server_id, opt, 4);
+                    have_server_id = true;
                 }
                 break;
         }
@@ -555,7 +574,13 @@ static void receive(struct dhcp_context* ctx) {
         opt += len;
     }
 
-    lease.ip = pkt->yiaddr;
+    if (!have_server_id) {
+        return;
+    }
+
+    if (pkt->yiaddr) {
+        lease.ip = pkt->yiaddr;
+    }
 
     if (message_type == DHCP_OFFER && ctx->state == STATE_SELECTING) {
         ctx->offer = lease;
@@ -568,18 +593,46 @@ static void receive(struct dhcp_context* ctx) {
             err(EXIT_FAILURE, "clock_gettime(CLOCK_MONOTONIC)");
         }
 
-        ctx->deadline = now;
-        ctx->deadline.tv_sec += 1;
+        ctx->deadline = timespec_add_seconds(now, 1);
         return;
     }
 
     if (message_type == DHCP_ACK && (ctx->state == STATE_REQUESTING || ctx->state == STATE_RENEWING || ctx->state == STATE_REBINDING)) {
+        if (ctx->state == STATE_REQUESTING && lease.server_id != ctx->offer.server_id) {
+            return;
+        }
+        if (ctx->state == STATE_RENEWING && lease.server_id != ctx->lease.server_id) {
+            return;
+        }
+
         bind_lease(ctx, &lease);
         return;
     }
 
     if (message_type == DHCP_NAK) {
+        if (ctx->state == STATE_REQUESTING && lease.server_id != ctx->offer.server_id) {
+            return;
+        }
+        if (ctx->state == STATE_RENEWING && lease.server_id != ctx->lease.server_id) {
+            return;
+        }
+        if (ctx->state != STATE_REQUESTING && ctx->state != STATE_RENEWING && ctx->state != STATE_REBINDING) {
+            return;
+        }
+
+        ctx->retries = 0;
         ctx->state = STATE_SELECTING;
+        ctx->xid = (uint32_t)rand();
+
+        send_discover(ctx);
+
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+            err(EXIT_FAILURE, "clock_gettime(CLOCK_MONOTONIC)");
+        }
+
+        ctx->deadline = timespec_add_seconds(now, 1);
+        return;
     }
 }
 
@@ -634,7 +687,7 @@ static void send_discover(struct dhcp_context* ctx) {
     struct sockaddr_in dest = {
         .sin_family = AF_INET,
         .sin_port = htons(67),
-        .sin_addr.s_addr = INADDR_BROADCAST,
+        .sin_addr.s_addr = htonl(INADDR_BROADCAST),
     };
 
     if (sendto(ctx->sockfd, &discover, len, 0, (struct sockaddr*) &dest, sizeof(dest)) < 0) {
@@ -667,7 +720,7 @@ static void send_rebind(struct dhcp_context* ctx) {
     struct sockaddr_in dest = {
         .sin_family = AF_INET,
         .sin_port = htons(67),
-        .sin_addr.s_addr = INADDR_BROADCAST,
+        .sin_addr.s_addr = htonl(INADDR_BROADCAST),
     };
 
     if (sendto(ctx->sockfd, &request, len, 0, (struct sockaddr*) &dest, sizeof(dest)) < 0) {
@@ -743,12 +796,23 @@ static void send_request(struct dhcp_context* ctx) {
     struct sockaddr_in dest = {
         .sin_family = AF_INET,
         .sin_port = htons(67),
-        .sin_addr.s_addr = INADDR_BROADCAST,
+        .sin_addr.s_addr = htonl(INADDR_BROADCAST),
     };
 
     if (sendto(ctx->sockfd, &request, len, 0, (struct sockaddr*) &dest, sizeof(dest)) < 0) {
         err(EXIT_FAILURE, "sendto");
     }
+}
+
+static void unbind_lease(struct dhcp_context* ctx) {
+    // TODO: delete route
+ 
+    free(ctx->lease.dns);
+    memset(&ctx->lease, 0, sizeof(ctx->lease));
+
+    ctx->renewal_deadline = (struct timespec) {};
+    ctx->rebind_deadline = (struct timespec) {};
+    ctx->expiry_deadline = (struct timespec) {};
 }
 
 static void usage(void) {
@@ -840,13 +904,14 @@ int main(int argc, char* argv[]) {
 
         config_node_t* retries = config_find(interface, "retry");
 
-        long value;
-        if (config_value_get_int(retries, 0, &value) < 0) {
-            warnx("config: failed to parse retry value");
+        long value = 5;
+
+        if (retries && config_value_get_int(retries, 0, &value) < 0) {
+            errx(EXIT_FAILURE, "invalid retry configuration");
         }
 
-        if (value <= 0) {
-            warnx("config: invalid retry value: %ld", value);
+        if (value < 0) {
+            errx(EXIT_FAILURE, "retry count cannot be negative");
         }
 
         ctx->max_retries = (size_t) value;
@@ -855,6 +920,13 @@ int main(int argc, char* argv[]) {
         if (ctx->sockfd < 0) {
             err(EXIT_FAILURE, "socket");
         }
+
+        /*
+        int enabled = 1;
+        if (setsockopt(ctx->sockfd, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled)) < 0) {
+            err(EXIT_FAILURE, "setsockopt(SO_BROADCAST)");
+        }
+        */
 
         struct ifreq ifr = {};
         strcpy(ifr.ifr_name, ctx->interface_name);
@@ -872,28 +944,16 @@ int main(int argc, char* argv[]) {
         struct sockaddr_in local = {
             .sin_family = AF_INET,
             .sin_port = htons(68),
-            .sin_addr.s_addr = INADDR_ANY,
+            .sin_addr.s_addr = htonl(INADDR_ANY),
         };
 
         if (bind(ctx->sockfd, (struct sockaddr*) &local, sizeof(local)) < 0) {
             err(EXIT_FAILURE, "bind");
         }
 
-        ctx->xid = rand();
+        ctx->xid = (uint32_t) rand();
         ctx->state = STATE_SELECTING;
-    }
 
-    config_free(config);
-
-    struct pollfd* fds = malloc(sizeof(struct pollfd) * interface_count);
-    if (!fds) {
-        errx(EXIT_FAILURE, "malloc");
-    }
-
-    for (size_t i = 0; i < interface_count; i++) {
-        struct dhcp_context* ctx = &contexts[i];
-
-        printf("%s discover\n", ctx->interface_name);
         send_discover(ctx);
 
         struct timespec now;
@@ -901,8 +961,12 @@ int main(int argc, char* argv[]) {
             err(EXIT_FAILURE, "clock_gettime(CLOCK_MONOTONIC)");
         }
 
-        ctx->deadline = now;
-        ctx->deadline.tv_sec += 1;
+        ctx->deadline = timespec_add_seconds(now, 1);
+    }
+
+    struct pollfd* fds = malloc(sizeof(struct pollfd) * interface_count);
+    if (!fds) {
+        errx(EXIT_FAILURE, "malloc");
     }
 
     for (;;) {
@@ -932,6 +996,8 @@ int main(int argc, char* argv[]) {
 
     free(fds);
     free(contexts);
+
+    config_free(config);
 
     return EXIT_SUCCESS;
 }

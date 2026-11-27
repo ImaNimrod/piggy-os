@@ -1,5 +1,4 @@
 #include <err.h>
-#include <locale.h>
 #include <limits.h>
 #include <paths.h>
 #include <stdio.h>
@@ -29,8 +28,6 @@ static void usage(void) {
 }
 
 int main(int argc, char* argv[]) {
-    setlocale(LC_ALL, "");
-
     bool directory = false;
     bool quiet = false;
     bool rooted = false;

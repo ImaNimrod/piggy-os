@@ -75,10 +75,10 @@ struct virtio_queue {
     uint16_t size;
     uint16_t last_used;
 
-    struct virtio_queue_descriptor* descriptors;
-    struct virtio_queue_available* available;
-    struct virtio_queue_used* used;
-    uint16_t* notify;
+    volatile struct virtio_queue_descriptor* descriptors;
+    volatile struct virtio_queue_available* available;
+    volatile struct virtio_queue_used* used;
+    volatile uint16_t* notify;
 
     spinlock_t lock;
 };
@@ -86,8 +86,8 @@ struct virtio_queue {
 struct virtio_device {
     struct pci_device* pci_dev;
 
-    struct virtio_common_config* common_config;
-    void* device_config;
+    volatile struct virtio_common_config* common_config;
+    volatile void* device_config;
 
     uint16_t* notify_begin;
     uint32_t notify_offset_multiplier;

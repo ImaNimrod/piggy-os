@@ -1,3 +1,5 @@
+#include <sys/stat.h>
+
 #include <err.h>
 #include <locale.h>
 #include <stdio.h>
@@ -6,15 +8,15 @@
 #include <unistd.h>
 
 enum {
-    FORMAT_DEFAULT  = 0,
-    FORMAT_ISO8601  = 1,
-    FORMAT_RFC5332  = 2,
+    FORMAT_DEFAULT,
+    FORMAT_ISO8601,
+    FORMAT_RFC5322,
 };
 
 static const char* formats[] = {
     [FORMAT_DEFAULT] = "%a %b %e %T %Z %Y",
     [FORMAT_ISO8601] = "%Y-%m-%dT%TZ",
-    [FORMAT_RFC5332] = "%a, %d %b %Y %T %z",
+    [FORMAT_RFC5322] = "%a, %d %b %Y %T %z",
 };
 
 static void usage(void);
@@ -34,9 +36,10 @@ int main(int argc, char* argv[]) {
 
     int format = FORMAT_DEFAULT;
     char* out_zone = NULL;
+    char* reference_file = NULL;
 
     int c;
-    while ((c = getopt(argc, argv, "IRuz:")) != -1) {
+    while ((c = getopt(argc, argv, "IRr:uz:")) != -1) {
         switch (c) {
             case 'I':
                 if (format != FORMAT_DEFAULT) {
@@ -48,10 +51,17 @@ int main(int argc, char* argv[]) {
                 if (format != FORMAT_DEFAULT) {
                     multiple_formats();
                 }
-                format = FORMAT_RFC5332;
+                format = FORMAT_RFC5322;
+                break;
+            case 'r':
+                reference_file = optarg;
                 break;
             case 'u':
-                setenv("TZ", "UTC0", 1);
+                if (setenv("TZ", "UTC0", 1)) {
+                    err(EXIT_FAILURE, "setenv(UTC0)");
+                }
+
+                tzset();
                 break;
             case 'z':
                 out_zone = optarg;
@@ -66,7 +76,7 @@ int main(int argc, char* argv[]) {
 
     const char* format_string;
 
-    if (argv[0] && *argv[0] == '+') {
+    if (argc > 0 && *argv[0] == '+') {
         if (format != FORMAT_DEFAULT) {
             multiple_formats();
         }
@@ -76,19 +86,42 @@ int main(int argc, char* argv[]) {
         format_string = formats[format];
     }
 
-    if (out_zone != NULL && setenv("TZ", out_zone, 1) != 0) {
-        err(EXIT_FAILURE, "setenv(TZ)");
+    if (out_zone) {
+        if (setenv("TZ", out_zone, 1) != 0) {
+            err(EXIT_FAILURE, "setenv(TZ)");
+        }
+
+        tzset();
     }
 
-    if (format == FORMAT_RFC5332) {
+    if (format == FORMAT_RFC5322) {
         setlocale(LC_TIME, "C");
     }
 
-    time_t now = time(NULL);
-    struct tm* tm = localtime(&now);
+    time_t now;
+
+    if (reference_file) {
+        struct stat st;
+        if (stat(reference_file, &st) < 0) {
+            err(EXIT_FAILURE, "stat(%s)", reference_file);
+        }
+
+        now = st.st_mtime;
+    } else {
+        now = time(NULL);
+
+        if (now == (time_t) -1) {
+            err(EXIT_FAILURE, "time");
+        }
+    }
+
+    struct tm tm;
+    if (!localtime_r(&now, &tm)) {
+        err(EXIT_FAILURE, "localtime_r");
+    }
 
     char buffer[1024];
-    if (strftime(buffer, sizeof(buffer), format_string, tm) == 0) {
+    if (strftime(buffer, sizeof(buffer), format_string, &tm) == 0) {
         putchar('\n');
     } else {
         puts(buffer);

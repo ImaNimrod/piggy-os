@@ -29,6 +29,7 @@
 #include <sys/scheduler.h>
 #include <utils/cmdline.h>
 #include <utils/log.h>
+#include <utils/macros.h>
 #include <utils/random.h>
 #include <utils/string.h>
 
@@ -86,7 +87,6 @@ volatile struct limine_rsdp_request rsdp_request = {
     .id = LIMINE_RSDP_REQUEST_ID,
     .revision = 0,
 };
-
 
 __attribute__((used, section(".limine_requests_end")))
 static volatile uint64_t limine_end_marker[] = LIMINE_REQUESTS_END_MARKER;
@@ -150,7 +150,7 @@ uintptr_t __stack_chk_guard = 0x67ab1cf19aef1049;
 
 [[noreturn]] void kernel_entry(void) {
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
-        cli();
+        disable_interrupts();
         for (;;) {
             hlt();
         }
@@ -169,22 +169,28 @@ uintptr_t __stack_chk_guard = 0x67ab1cf19aef1049;
     acpi_early_init();
     ioapic_init();
 
-    vfs_init();
+    acpi_pm_timer_init();
+    hpet_init();
 
+    timer_init();
     vmm_init();
     process_init();
-    scheduler_init();
+
+    cpu_init_bsp();
+
+    vfs_init();
 
     random_init();
     __stack_chk_guard = rand64();
 
-    smp_init();
+    cpu_init_aps();
 
     struct thread* kernel_main_thread = thread_create_kernel((uintptr_t) kernel_main, NULL);
     if (unlikely(!kernel_main_thread)) {
         kpanic(NULL, false, "failed to create kernel main thread");
     }
 
-    scheduler_enqueue(&kernel_main_thread->cpu->scheduler, kernel_main_thread);
+    scheduler_enqueue(kernel_main_thread);
+
     scheduler_await();
 }

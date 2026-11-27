@@ -130,6 +130,8 @@ struct process* process_create(struct process* parent) {
         goto error;
     }
 
+    new_process->running_thread_count = 0;
+
     spinlock_init(&new_process->node_lock);
     mutex_init(&new_process->fd_mutex);
     spinlock_init(&new_process->signal_actions_lock);
@@ -327,7 +329,7 @@ void process_create_init(void) {
         kpanic(NULL, false, "failed to create thread for init process");
     }
 
-    scheduler_enqueue(&init_thread->cpu->scheduler, init_thread);
+    scheduler_enqueue(init_thread);
 
     PROCESS_UNREF(init_process);
 }
@@ -353,10 +355,9 @@ void process_destroy(struct process* process) {
 
     leave_group(process);
 
-    if (vector_size(process->threads) != 0) {
-        kpanic(NULL, false, "process->threads not empty %zu", vector_size(process->threads));
+    for (size_t i = 0; i < vector_size(process->threads); i++) {
+        thread_destroy(*vector_get(process->threads, i));
     }
-
     vector_destroy(process->threads);
 
     slab_cache_free(process_cache, process);
@@ -498,10 +499,9 @@ void process_stop_all_threads(void) {
             continue;
         }
 
-        __atomic_fetch_or(&thread->flags, THREAD_FLAG_SHOULD_EXIT, __ATOMIC_RELEASE);
-
         spinlock_acquire(&thread->state_lock);
         thread_state_t state = thread->state;
+        thread->flags |= THREAD_FLAG_SHOULD_EXIT;
         spinlock_release(&thread->state_lock);
 
         if (state == THREAD_STATE_WAITING) {
@@ -660,7 +660,6 @@ struct thread* thread_create_kernel(uintptr_t entry, void* arg) {
     }
 
     // Basic state
-    thread->cpu = this_cpu();
     thread->process = kernel_process;
 
     spinlock_init(&thread->state_lock);
@@ -687,6 +686,8 @@ struct thread* thread_create_kernel(uintptr_t entry, void* arg) {
     thread->tid = vector_size(kernel_process->threads);
     vector_push(kernel_process->threads, &thread);
 
+    atomic_fetch_add_explicit(&kernel_process->running_thread_count, 1, memory_order_relaxed);
+
     spinlock_release(&kernel_process->thread_list_lock);
 
     return thread;
@@ -699,7 +700,6 @@ struct thread* thread_create_user(struct process* process, uintptr_t entry, uint
     }
 
     // Basic state
-    thread->cpu = this_cpu();
     thread->process = process;
 
     spinlock_init(&thread->state_lock);
@@ -736,6 +736,8 @@ struct thread* thread_create_user(struct process* process, uintptr_t entry, uint
     thread->tid = vector_size(process->threads);
     vector_push(process->threads, &thread);
 
+    atomic_fetch_add_explicit(&process->running_thread_count, 1, memory_order_relaxed);
+
     spinlock_release(&process->thread_list_lock);
 
     return thread;
@@ -759,7 +761,6 @@ struct thread* thread_fork(struct process* process, struct thread* old_thread, s
     }
 
     // Basic state
-    new_thread->cpu = this_cpu();
     new_thread->process = process;
 
     spinlock_init(&new_thread->state_lock);
@@ -799,6 +800,8 @@ struct thread* thread_fork(struct process* process, struct thread* old_thread, s
 
     new_thread->tid = vector_size(process->threads);
     vector_push(process->threads, &new_thread);
+
+    atomic_fetch_add_explicit(&process->running_thread_count, 1, memory_order_relaxed);
 
     spinlock_release(&process->thread_list_lock);
 

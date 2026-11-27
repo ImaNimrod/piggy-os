@@ -12,6 +12,8 @@ struct gdt_descriptor {
     uint8_t base_high8;
 } __attribute__((packed));
 
+static_assert(sizeof(struct gdt_descriptor) == 8);
+
 struct tss_descriptor {
     uint16_t length;
     uint16_t base_low16;
@@ -20,8 +22,10 @@ struct tss_descriptor {
     uint8_t flags2;
     uint8_t base_high8;
     uint32_t base_upper32;
-    uint32_t : 32;
+    uint32_t reserved;
 } __attribute__((packed));
+
+static_assert(sizeof(struct tss_descriptor) == 16);
 
 struct gdt {
     struct gdt_descriptor null;
@@ -33,21 +37,18 @@ struct gdt {
 } __attribute__((aligned(16), packed));
 
 struct tss {
-    uint32_t : 32;
+    uint32_t reserved1;
     uint64_t rsp0;
     uint64_t rsp1;
     uint64_t rsp2;
-    uint64_t : 64;
-    uint64_t ist1;
-    uint64_t ist2;
-    uint64_t ist3;
-    uint64_t ist4;
-    uint64_t ist5;
-    uint64_t ist6;
-    uint64_t ist7;
-    uint64_t : 64;
-    uint32_t iopb;
+    uint64_t reserved2;
+    uint64_t ist[7];
+    uint64_t reserved3;
+    uint16_t reserved4;
+    uint16_t iopb;
 } __attribute__((packed));
+
+static_assert(sizeof(struct tss) == 104);
 
 void gdt_reload(void);
 

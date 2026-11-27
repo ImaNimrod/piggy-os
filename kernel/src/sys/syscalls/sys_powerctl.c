@@ -24,8 +24,8 @@ void sys_powerctl(struct registers* r) {
 
     switch (op) {
         case POWERCTL_HALT:
-            cli();
-            smp_halt_other_cpus();
+            disable_interrupts();
+            cpu_halt_all();
 
             for (;;) {
                 hlt();
