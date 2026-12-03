@@ -1,11 +1,12 @@
-.TH UNMOUNT "8" "July 2026" "PiggyOS" "System Administration"
+.TH UNMOUNT "8" "December 2026" "PiggyOS" "System Administration"
 
 .SH NAME
 unmount \- unmount a filesystem
 
 .SH SYNOPSIS
+
 .B unmount
-\fI\,DIRECTORY\/\fR
+[\fI\,OPTION\/\fR]... \fI\,DIRECTORY\/\fR
 
 .SH DESCRIPTION
 
@@ -14,7 +15,10 @@ Unmount a filesystem from the file hierarchy.
 Filesystems are specified by the directory where they are mounted.
 
 .SH OPTIONS
-None.
+
+.TP
+.B -v
+Enable verbose output.
 
 .SH SEE ALSO
 \fBmount\fR(8)
@@ -26,5 +30,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

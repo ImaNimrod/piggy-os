@@ -60,8 +60,10 @@ static int do_wc(const char* filename, int fd) {
     }
 
     if (fd != STDIN_FILENO) {
-        puts(filename);
+        printf("%s", filename);
     }
+
+    putchar('\n');
 
     total_chars += c;
     total_lines += l;
@@ -104,40 +106,40 @@ int main(int argc, char* argv[]) {
         errx(EXIT_FAILURE, "malloc");
     }
 
-    int ret = EXIT_SUCCESS;
+    int ret;
 
-    char* filename;
-    int fd;
+    if (argc == 0) {
+        ret = do_wc("stdin", STDIN_FILENO);
+        goto end;
+    }
 
-    int i = 0;
-    while (argv[i] || i == 0) {
-        if (!argv[i] || strcmp(argv[i], "-") == 0) {
+    for (int i = 0; i < argc; i++) {
+        const char* filename = argv[i];
+
+        int fd;
+        if (strcmp(filename, "-") == 0) {
             filename = "stdin";
             fd = STDIN_FILENO;
         } else {
-            filename = argv[i];
             fd = open(filename, O_RDONLY);
         }
 
         if (fd < 0) {
             warn("cannot open '%s'", filename);
             ret = EXIT_FAILURE;
-        } else {
-            ret |= do_wc(filename, fd);
-
-            if (fd != STDIN_FILENO) {
-                close(fd);
-            }
+            continue;
         }
 
-        if (!argv[i]) {
-            break;
+        if (do_wc(filename, fd) != EXIT_SUCCESS) {
+            ret = EXIT_FAILURE;
         }
 
-        i++;
+        if (fd != STDIN_FILENO) {
+            close(fd);
+        }
     }
 
-    if (i > 1) {
+    if (argc > 1) {
         if (print_mode & PRINT_LINES) {
             printf("%zu  ", total_lines);
         }
@@ -150,6 +152,7 @@ int main(int argc, char* argv[]) {
         puts("total");
     }
 
+end:
     free(buf);
     return ret;
 }

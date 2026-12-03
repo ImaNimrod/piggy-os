@@ -1,9 +1,10 @@
-.TH XARGS "1" "August 2026" "PiggyOS" "User Commands"
+.TH XARGS "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 xargs \- build and execute command lines from standard input
 
 .SH SYNOPSIS
+
 .B xargs
 [\fI\,OPTION\/\fR]... [\fI\,COMMAND\/\fR]
 
@@ -16,19 +17,19 @@ Repeatedly output a line with all specified STRING(s), or 'y'.
 
 .TP
 .B \-0
-argument delimiter is NUL, not newline
+Argument delimiter is NUL, not newline.
 
 .TP
 .B \-d DELIM
-use DELIM as the input delimiter instead of newline
+Use DELIM as the input delimiter instead of newline.
 
 .TP
 .B \-n NUM
-limit the maximum arguments per command line to NUM
+Limit the maximum arguments per command line to NUM.
 
 .TP
 .B \-v
-print the command before executing
+Print the command before executing.
 
 .SH AUTHOR
 Written by nimrod.
@@ -37,5 +38,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

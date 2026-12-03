@@ -92,7 +92,7 @@ static int do_copy(int src_dirfd, const char* src_filename, const char* src_path
             return EXIT_FAILURE;
         }
 
-        struct dirent* entry = NULL;
+        struct dirent* entry;
         while ((entry = readdir(dir))) {
             if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
                 entry = readdir(dir);

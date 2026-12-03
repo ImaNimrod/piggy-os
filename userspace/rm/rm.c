@@ -62,23 +62,23 @@ static int remove_recursive(const char* path) {
     if (S_ISDIR(st.st_mode)) {
         DIR* dir = opendir(path);
 
-        struct dirent* dirent;
-        while ((dirent = readdir(dir))) {
-            if (strcmp(dirent->d_name, ".") == 0 || strcmp(dirent->d_name, "..") == 0) {
+        struct dirent* entry;
+        while ((entry = readdir(dir))) {
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
                 continue;
             }
 
             size_t path_len = strlen(path);
-            size_t dir_len = strlen(dirent->d_name);
+            size_t dir_len = strlen(entry->d_name);
 
             char* dir_path = malloc(path_len + dir_len + 2);
 
             memcpy(dir_path, path, path_len);
             dir_path[path_len] = '/';
-            memcpy(dir_path + path_len + 1, dirent->d_name, dir_len);
+            memcpy(dir_path + path_len + 1, entry->d_name, dir_len);
             dir_path[path_len + dir_len + 1] = '\0';
 
-            if (dirent->d_type == DT_DIR) {
+            if (entry->d_type == DT_DIR) {
                 ret = remove_recursive(dir_path);
             } else {
                 if (interactive && !prompt_remove(dir_path, &st)) {

@@ -1,0 +1,50 @@
+.TH NETCAT "1" "December 2026" "PiggyOS" "User Commands"
+
+.SH NAME
+nc \- make TCP and UDP connections and listens
+
+.SH SYNOPSIS
+
+.B nc
+[\fI\,OPTION\/\fR]... [\fI\,HOST\/\fR] [\fI\,PORT\/\fR]
+.br
+.B nc
+[\fI\,OPTION\/\fR]... \fB-l\fR \fI\,PORT...\/\fR
+
+.SH DESCRIPTION
+
+.PP
+Read from or write to network connections.
+\fBnetcat\fR can connect to a remote host and port, allowing data to be sent and received over a network connection.
+It can also listen for incoming connections on a specified port.
+
+.PP
+Currently, only UDP is supported, as TCP/Unix Domain sockets are unimplemented.
+Therefore, the \fB-u\fR flag is mandatory.
+
+.SH OPTIONS
+
+.TP
+.B \-b
+Allow pinging a broadcast address.
+
+.TP
+.B \-l
+Listen for an incoming connection rather than initiating a connection to a remote host.
+
+.TP
+.B \-u
+Use UDP instead of TCP.
+
+.SH SEE ALSO
+\fBcat\fR(1)
+
+.SH AUTHOR
+Written by nimrod.
+
+.SH BUGS
+Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
+
+.SH COPYRIGHT
+Copyright (c) 2026 nimrod
+License MIT: The MIT License <https://mit-license.org/>.

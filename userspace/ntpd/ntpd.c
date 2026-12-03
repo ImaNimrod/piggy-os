@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 
 #include <err.h>
+#include <errno.h>
 #include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
@@ -18,7 +19,6 @@
 #include <config.h>
 
 #define _PATH_CONFIG    "/etc/ntp.conf"
-#define _PATH_LOG       "/var/log/ntpd.log"
 
 #define NTP_EPOCH       2208988800ULL
 #define NTP_INTERVAL    (11 * 60)
@@ -132,7 +132,7 @@ static bool receive_response(int sockfd) {
     socklen_t addr_len = sizeof(addr);
 
     ssize_t n = recvfrom(sockfd, &pkt, sizeof(pkt), 0, (struct sockaddr*) &addr, &addr_len);
-    if (n < (ssize_t) sizeof(pkt)) {
+    if (n != (ssize_t) sizeof(pkt)) {
         return false;
     }
 
@@ -140,6 +140,11 @@ static bool receive_response(int sockfd) {
     uint8_t version = (pkt.li_vn_mode >> 3) & 0x07;
 
     if (mode != 4 || (version != 3 && version != 4)) {
+        return false;
+    }
+
+    uint8_t leap = pkt.li_vn_mode >> 6;
+    if (leap == 3) {
         return false;
     }
 
@@ -172,8 +177,19 @@ static bool receive_response(int sockfd) {
     uint64_t t2 = __builtin_bswap64(pkt.receive_timestamp);
     uint64_t t3 = __builtin_bswap64(pkt.transmit_timestamp);
 
-    peer->offset = ((int64_t) (t2 - t1) + (int64_t) (t3 - t4)) / 2;
-    peer->delay = (t4 - t1) - (t3 - t2);
+    int64_t t21 = (int64_t) (t2 - t1);
+    int64_t t34 = (int64_t) (t3 - t4);
+    int64_t t41 = (int64_t) (t4 - t1);
+    int64_t t32 = (int64_t) (t3 - t2);
+
+    peer->offset = (t21 + t34) / 2;
+
+    int64_t delay = t41 - t32;
+    if (delay < 0) {
+        return false;
+    }
+
+    peer->delay = (uint64_t)delay;
 
     peer->stratum = pkt.stratum;
     peer->usable = true;
@@ -260,25 +276,57 @@ int main(int argc, char* argv[]) {
             send_request(sockfd, peer);
         }
 
+        struct timespec deadline;
+        if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
+            err(EXIT_FAILURE, "clock_gettime(CLOCK_MONOTONIC)");
+        }
+        deadline.tv_sec += 5;
+
         struct pollfd pfd = {
             .fd = sockfd,
             .events = POLLIN,
         };
 
-        struct timespec timeout = {
-            .tv_sec = 5,
-            .tv_nsec = 0,
-        };
+        for (;;) {
+            struct timespec now;
+            if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+                err(EXIT_FAILURE, "clock_gettime");
+            }
 
-        while (ppoll(&pfd, 1, &timeout, NULL) > 0) {
+            int64_t remaining_ns = (int64_t)(deadline.tv_sec - now.tv_sec) * 1000000000LL + deadline.tv_nsec - now.tv_nsec;
+            if (remaining_ns <= 0) {
+                break;
+            }
+
+            struct timespec timeout = {
+                .tv_sec = remaining_ns / 1000000000LL,
+                .tv_nsec = remaining_ns % 1000000000LL,
+            };
+
+            int ret = ppoll(&pfd, 1, &timeout, NULL);
+            if (ret < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+
+                warn("ppoll");
+                break;
+            }
+
+            if (ret == 0) {
+                break;
+            }
+
             if (pfd.revents & POLLIN) {
                 receive_response(sockfd);
             }
 
-            pfd.revents = 0;
+            if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                warnx("NTP socket poll error");
+                break;
+            }
 
-            timeout.tv_sec = 0;
-            timeout.tv_nsec = 100000000;
+            pfd.revents = 0;
         }
 
         struct ntp_peer* best = select_best_peer();

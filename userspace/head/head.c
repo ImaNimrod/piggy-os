@@ -137,50 +137,47 @@ int main(int argc, char* argv[]) {
         errx(EXIT_FAILURE, "malloc");
     }
 
-    int ret = EXIT_SUCCESS;
+    int ret;
 
-    char* filename;
-    int fd;
+    if (argc == 0) {
+        ret = byte_count == -1 ? head_lines("stdin", STDIN_FILENO, line_count, line_delimiter) : head_bytes("stdin", STDIN_FILENO, byte_count);
+        goto end;
+    }
 
-    int i = 0;
-    while (argv[i] || i == 0) {
-        if (!argv[i] || strcmp(argv[i], "-") == 0) {
+    for (int i = 0; i < argc; i++) {
+        const char* filename = argv[i];
+
+        int fd;
+        if (strcmp(filename, "-") == 0) {
             filename = "stdin";
             fd = STDIN_FILENO;
         } else {
-            filename = argv[i];
             fd = open(filename, O_RDONLY);
         }
 
         if (fd < 0) {
             warn("cannot open '%s'", filename);
             ret = EXIT_FAILURE;
-        } else {
-            if (verbose || (!quiet && argc > 1)) {
-                if (i > 0) {
-                    putchar('\n');
-                }
-                printf("==| %s |==\n", filename);
-            }
-
-            if (byte_count == -1) {
-                ret |= head_lines(filename, fd, line_count, line_delimiter);
-            } else {
-                ret |= head_bytes(filename, fd, byte_count);
-            }
-
-            if (fd != STDIN_FILENO) {
-                close(fd);
-            }
+            continue;
         }
 
-        if (!argv[i]) {
-            break;
+        if (verbose || (!quiet && argc > 1)) {
+            if (i > 0) {
+                putchar('\n');
+            }
+            printf("==| %s |==\n", filename);
         }
 
-        i++;
+        if ((byte_count == -1 ? head_lines(filename, fd, line_count, line_delimiter) : head_bytes(filename, fd, byte_count)) != EXIT_SUCCESS) {
+            ret = EXIT_FAILURE;
+        }
+
+        if (fd != STDIN_FILENO) {
+            close(fd);
+        }
     }
 
+end:
     free(buf);
     return ret;
 }

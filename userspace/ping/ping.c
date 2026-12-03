@@ -9,6 +9,7 @@
 
 #include <err.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <netdb.h>
 #include <signal.h>
 #include <stdint.h>
@@ -60,27 +61,31 @@ static void sigint_handler(int signum) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: ping [-c COUNT] HOST\n");
+    fprintf(stderr, "usage: ping [-ab] [-c COUNT] [-I INTERFACE] HOST\n");
     exit(EXIT_FAILURE);
 }
 
 int main(int argc, char* argv[]) {
     bool audible = false;
+    bool broadcast = false;
     const char* interface = NULL;
-    unsigned long ping_count = 0;
+    uintmax_t ping_count = 0;
 
     char* end_ptr;
 
     int c;
-    while ((c = getopt(argc, argv, "ac:I:")) != -1) {
+    while ((c = getopt(argc, argv, "abc:I:")) != -1) {
         switch (c) {
             case 'a':
                 audible = true;
                 break;
+            case 'b':
+                broadcast = true;
+                break;
             case 'c':
                 errno = 0;
 
-                ping_count = strtoul(optarg, &end_ptr, 10);
+                ping_count = strtoumax(optarg, &end_ptr, 10);
                 if (errno != 0 || ping_count == 0 || optarg == end_ptr || *end_ptr) {
                     warnx("invalid count: '%s'", optarg);
                     usage();
@@ -107,9 +112,29 @@ int main(int argc, char* argv[]) {
         usage();
     }
 
+    const char* hostname = argv[0];
+
+    struct addrinfo hints = {
+        .ai_family = AF_INET,
+    };
+
+    struct addrinfo* result;
+
+    int error = getaddrinfo(hostname, NULL, &hints, &result);
+    if (error) {
+        errx(EXIT_FAILURE, "failed to resolve host '%s': %s", hostname, gai_strerror(error));
+    }
+
     int fd = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
     if (fd < 0) {
         err(EXIT_FAILURE, "socket");
+    }
+
+    if (broadcast) {
+        int enabled = 1;
+        if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled)) < 0) {
+            err(EXIT_FAILURE, "setsockopt(SO_BROADCAST)");
+        }
     }
 
     if (interface) {
@@ -130,19 +155,6 @@ int main(int argc, char* argv[]) {
                 err(EXIT_FAILURE, "ioctl(SIOCIFBIND)");
             }
         }
-    }
-
-    const char* hostname = argv[0];
-
-    struct addrinfo hints = {
-        .ai_family = AF_INET,
-    };
-
-    struct addrinfo* result;
-
-    int error = getaddrinfo(hostname, NULL, &hints, &result);
-    if (error) {
-        errx(EXIT_FAILURE, "failed to resolve host '%s': %s", hostname, gai_strerror(error));
     }
 
     if (signal(SIGINT, sigint_handler) == SIG_ERR) {

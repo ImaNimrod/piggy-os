@@ -8,7 +8,7 @@
 
 #define BYTES_PER_LINE 16
 
-static int do_canonical_hexdump(char* filename, int fd) {
+static int do_canonical_hexdump(const char* filename, int fd) {
     unsigned char buf[BYTES_PER_LINE];
     off_t offset = 0;
 
@@ -106,45 +106,40 @@ int main(int argc, char* argv[]) {
     argc -= optind;
     argv += optind;
 
-    int ret = EXIT_SUCCESS;
+    if (argc == 0) {
+        return canonical ? do_canonical_hexdump("stdin", STDIN_FILENO) : do_hexdump("stdin", STDIN_FILENO);
+    }
 
-    char* filename;
-    int fd;
+    int ret;
 
-    int i = 0;
-    while (argv[i] || i == 0) {
-        if (!argv[i] || strcmp(argv[i], "-") == 0) {
+    for (int i = 0; i < argc; i++) {
+        const char* filename = argv[i];
+
+        int fd;
+        if (strcmp(filename, "-") == 0) {
             filename = "stdin";
             fd = STDIN_FILENO;
         } else {
-            filename = argv[i];
             fd = open(filename, O_RDONLY);
         }
 
         if (fd < 0) {
             warn("%s", filename);
             ret = EXIT_FAILURE;
-        } else {
-            if (i != 0) {
-                putchar('\n');
-            }
-
-            if (canonical) {
-                ret |= do_canonical_hexdump(filename, fd);
-            } else {
-                ret |= do_hexdump(filename, fd);
-            }
-
-            if (fd != STDIN_FILENO) {
-                close(fd);
-            }
+            continue;
         }
 
-        if (!argv[i]) {
-            break;
+        if (i > 0) {
+            putchar('\n');
         }
 
-        i++;
+        if ((canonical ? do_canonical_hexdump(filename, fd) : do_hexdump(filename, fd)) != EXIT_SUCCESS) {
+            ret = EXIT_FAILURE;
+        }
+
+        if (fd != STDIN_FILENO) {
+            close(fd);
+        }
     }
 
     return ret;

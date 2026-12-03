@@ -1,11 +1,14 @@
-.TH STTY "1" "July 2026" "PiggyOS" "User Commands"
+.TH STTY "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 stty \-  change and print terminal settings
 
 .SH SYNOPSIS
+
 .B stty
 [\fI\,-F DEVICE\/\fR] [\fI\,SETTING\/\fR]...
+.br
+.B stty
 [\fI\,-F DEVICE\/\fR] [\fI\,-a\/\fR]
 
 .SH DESCRIPTION
@@ -16,12 +19,12 @@ Print or change terminal settings.
 .SH OPTIONS
 
 .TP
-.B \-a
-display all terminal settings
+.B \-F DEVICE
+Open and use DEVICE instead of standard input.
 
 .TP
-.B \-F DEVICE
-open and use DEVICE instead of standard input
+.B \-a
+Display all terminal settings.
 
 .SH AUTHOR
 Written by nimrod.
@@ -30,5 +33,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

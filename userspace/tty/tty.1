@@ -1,9 +1,10 @@
-.TH TTY "1" "July 2026" "PiggyOS" "User Commands"
+.TH TTY "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 tty \- print the file name of the current terminal
 
 .SH SYNOPSIS
+
 .B tty
 [\fI\,OPTION\/\fR]...
 
@@ -12,11 +13,14 @@ tty \- print the file name of the current terminal
 .PP
 Print the file name of the terminal currently connected to standard input.
 
+.PP
+This command will not work because filesystem unmounting is not supported.
+
 .SH OPTIONS
 
 .TP
 .B \-s
-print nothing
+Print nothing.
 
 .SH AUTHOR
 Written by nimrod.
@@ -25,5 +29,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

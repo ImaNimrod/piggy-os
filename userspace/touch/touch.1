@@ -1,9 +1,10 @@
-.TH TOUCH "1" "July 2026" "PiggyOS" "User Commands"
+.TH TOUCH "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 touch \- create file, or change file timestamps
 
 .SH SYNOPSIS
+
 .B touch
 [\fI\,OPTION\/\fR]... \fI\,FILE\/\fR...
 
@@ -19,23 +20,23 @@ A FILE argument that does not exist is created empty, unless -c is supplied.
 
 .TP
 .B \-a
-only update the access time
+Only update the access time.
 
 .TP
 .B \-c
-do not create any files
+Do not create any files.
 
 .TP
 .B \-h
-do not dereference symbolic links and instead update them directly
+Do not dereference symbolic links and instead update them directly.
 
 .TP
 .B \-m
-only update the modification time
+Only update the modification time.
 
 .TP
 .B \-r FILE
-use this FILE's times instead of current time 
+Use this FILE's times instead of current time.
 
 .SH AUTHOR
 Written by nimrod.
@@ -44,5 +45,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

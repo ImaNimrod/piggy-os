@@ -1,19 +1,52 @@
-.TH MOUNT "8" "July 2026" "PiggyOS" "System Administration"
+.TH MOUNT "8" "December 2026" "PiggyOS" "System Administration"
+
 .SH NAME
 mount \- mount a filesystem
 
 .SH SYNOPSIS
+
 .B mount
-[\fI\,DEVICE\/\fR] \fI\,DIRECTORY\/\fR:\fI\,FSTYPE\/\fR
+\fB-l\fR [\fI\,\-t\/\fR \fI\,TYPE\/\fR]
+
+.B mount
+[\fI\,\-v\/\fR] [\fI\,\-t\/\fR \fI\,TYPE\/\fR] [\fI\,DEVICE\/\fR] \fI\,DIRECTORY\/\fR
+
+.B mount
+[\fI\,\-v\/\fR] \fB-a\fR
 
 .SH DESCRIPTION
 
 .PP
-Mount a filesystem on DEVICE with type FSTYPE to the specified DIRECTORY.
-DEVICE is optional because some filesystems (devfs, tmpfs) are not backed by a block device.
+Mount filesystems, list currently mounted filesystems, or mount filesystems specified in the filesystem table.
+
+.PP
+When mounting a filesystem, DIRECTORY specifies the mountpoint.
+DEVICE specifies the filesystem source and is optional for filesystems that are not backed by a device, such as devfs or tmpfs.
+
+.PP
+If DEVICE is omitted, the filesystem type must be specified using \fB-t\fR.
+If DEVICE is provided without \fB-t\fR, the filesystem will be determined from the filesystem table. 
+
+.PP
+When only DIRECTORY is provided, looks up the corresponding entry in the filesystem table.
 
 .SH OPTIONS
-None.
+
+.TP
+.B -a
+Mount all filesystems listed in the filesystem table.
+
+.TP
+.B -l
+List currently mounted filesystems.
+
+.TP
+.B -t TYPE
+Specify the filesystem type when mounting, or filter the listed filesystems by type when used with \fB-l\fR.
+
+.TP
+.B -v
+Enable verbose output.
 
 .SH SEE ALSO
 \fBunmount\fR(8)
@@ -25,5 +58,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

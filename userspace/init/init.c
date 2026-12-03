@@ -1,3 +1,4 @@
+#include <piggy/mntent.h>
 #include <piggy/mount.h>
 #include <piggy/powerctl.h>
 
@@ -10,7 +11,6 @@
 #include <fcntl.h>
 #include <paths.h>
 #include <signal.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +21,10 @@
 
 #define _PATH_CONFIG "/etc/rc.conf"
 
-#define SHUTDOWN_TIMEOUT 5
+#define MAX_RESTARTS        5
+#define RESTART_WINDOW_SECS 60
+
+#define SHUTDOWN_TIMEOUT_SECS 10
 
 enum restart {
     RESTART_NONE = 0,
@@ -32,6 +35,7 @@ enum restart {
 enum service_state {
     SERVICE_STOPPED,
     SERVICE_RUNNING,
+    SERVICE_THROTTLED,
 };
 
 struct service {
@@ -42,8 +46,13 @@ struct service {
 
     enum restart restart;
 
+    time_t restart_times[MAX_RESTARTS];
+    size_t restart_count;
+
     pid_t pid;
     enum service_state state;
+
+    int log_fd;
 
     struct service* next;
 };
@@ -51,7 +60,7 @@ struct service {
 static volatile sig_atomic_t powerctl_op;
 
 static struct service* service_list;
-static atomic_bool shutting_down;
+static bool shutting_down;
 
 static inline enum restart restart_from_str(const char* str) {
     if (strcmp(str, "always") == 0) {
@@ -83,22 +92,100 @@ static inline bool should_restart(struct service* service, int status) {
 
 bool start_service(struct service* service);
 
+static bool clear_dir(const char* path) {
+    struct stat st;
+    if (lstat(path, &st) < 0) {
+        return false;
+    }
+
+    bool ret = true;
+
+    if (S_ISDIR(st.st_mode)) {
+        DIR* dir = opendir(path);
+        if (!dir) {
+            return false;
+        }
+
+        struct dirent* entry;
+        while ((entry = readdir(dir))) {
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+                continue;
+            }
+
+            size_t path_len = strlen(path);
+            size_t dir_len = strlen(entry->d_name);
+
+            char* dir_path = malloc(path_len + dir_len + 2);
+            if (!dir_path) {
+                return false;
+            }
+
+            memcpy(dir_path, path, path_len);
+            dir_path[path_len] = '/';
+            memcpy(dir_path + path_len + 1, entry->d_name, dir_len);
+            dir_path[path_len + dir_len + 1] = '\0';
+
+            if (entry->d_type == DT_DIR) {
+                ret = clear_dir(dir_path);
+            } else {
+                if (unlink(dir_path) < 0) {
+                    ret = EXIT_FAILURE;
+                }
+            }
+
+            free(dir_path);
+        }
+
+        closedir(dir);
+    }
+
+    if (rmdir(path) < 0) {
+        return false;
+    }
+
+    return ret;
+}
+
 static void exit_service(struct service* service, int status) {
-    printf("service %s exited", service->name);
+    dprintf(service->log_fd, "service %s exited", service->name);
+
+    time_t now = time(NULL);
 
     if (WIFEXITED(status)) {
-        printf(" with status %d\n", WEXITSTATUS(status));
+        dprintf(service->log_fd, " with status %d\n", WEXITSTATUS(status));
     } else if (WIFSIGNALED(status)) {
-        printf(" from signal %d\n", WTERMSIG(status));
+        dprintf(service->log_fd, " from signal %d\n", WTERMSIG(status));
     } else {
-        putchar('\n');
+        write(service->log_fd, "\n", 1);
     }
 
     service->pid = -1;
     service->state = SERVICE_STOPPED;
 
-    if (!atomic_load_explicit(&shutting_down, memory_order_acquire) && should_restart(service, status)) {
-        start_service(service);
+    size_t first = 0;
+    while (first < service->restart_count && (now - service->restart_times[first]) > RESTART_WINDOW_SECS) {
+        first++;
+    }
+
+    if (first > 0) {
+        memmove(service->restart_times, service->restart_times + first, (service->restart_count - first) * sizeof(time_t));
+        service->restart_count -= first;
+    }
+
+    if (service->restart_count >= MAX_RESTARTS) {
+        dprintf(service->log_fd, "service %s exceeded restart rate, throttling\n", service->name);
+        service->state = SERVICE_THROTTLED;
+        return;
+    }
+
+    if (shutting_down || !should_restart(service, status)) {
+        return;
+    }
+
+    service->restart_times[service->restart_count++] = now;
+
+    if (!start_service(service)) {
+        dprintf(service->log_fd, "failed to restart service %s\n", service->name);
     }
 }
 
@@ -114,7 +201,7 @@ static struct service* find_service(pid_t pid) {
 
 static void kill_services(int signum) {
     for (struct service* service = service_list; service; service = service->next) {
-        if (service->pid == SERVICE_RUNNING) {
+        if (service->state == SERVICE_RUNNING) {
             if (kill(service->pid, signum) < 0) {
                 if (errno != ESRCH) {
                     warn("kill %s", service->name);
@@ -189,6 +276,7 @@ static bool load_services(config_t* config, struct service** service_list) {
         }
 
         service->pid = -1;
+        service->log_fd = -1;
 
         if (!*service_list) {
             *service_list = service;
@@ -216,33 +304,26 @@ static bool mount_pseudofs(void) {
         return false;
     }
 
-    return true;
-}
-
-static bool redirect_service_stdio(void) {
-    int fd = open(_PATH_DEVNULL, O_RDWR);
-    if (fd < 0) {
+    FILE* mtab = setmntent(_PATH_MOUNTED, "a");
+    if (!mtab) {
+        warn("setmntent");
         return false;
     }
 
-    if (dup2(fd, STDIN_FILENO) < 0) {
-        goto fail;
+    const struct mntent dev_entry = {
+        .mnt_fsname = "dev",
+        .mnt_dir = _PATH_DEV,
+        .mnt_type = "devfs",
+    };
+
+    if (addmntent(mtab, &dev_entry) != 0) {
+        warn("addmntent");
+        endmntent(mtab);
+        return false;
     }
 
-    if (dup2(fd, STDOUT_FILENO) < 0) {
-        goto fail;
-    }
-
-    if (dup2(fd, STDERR_FILENO) < 0) {
-        goto fail;
-    }
-
-    close(fd);
+    endmntent(mtab);
     return true;
-
-fail:
-    close(fd);
-    return false;
 }
 
 static bool set_hostname(config_t* config) {
@@ -251,6 +332,7 @@ static bool set_hostname(config_t* config) {
         const char* value;
         if (config_value_get_string(hostname, 0, &value) < 0) {
             warnx("config: failed to read hostname");
+            return false;
         }
 
         if (sethostname(value, strlen(value)) < 0) {
@@ -278,7 +360,40 @@ static bool services_running(void) {
 static bool setup_tempdir(void) {
     if (mkdir(_PATH_TMP, 0777) < 0) {
         if (errno == EEXIST) {
-            // TODO: cleanup tmpdir
+            DIR* dir = opendir(_PATH_TMP);
+            if (!dir) {
+                return false;
+            }
+
+            struct dirent* entry;
+            while ((entry = readdir(dir))) {
+                if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+                    continue;
+                }
+
+                size_t path_len = strlen(_PATH_TMP);
+                size_t dir_len = strlen(entry->d_name);
+
+                char* dir_path = malloc(path_len + dir_len + 2);
+                if (!dir_path) {
+                    return false;
+                }
+
+                memcpy(dir_path, _PATH_TMP, path_len);
+                dir_path[path_len] = '/';
+                memcpy(dir_path + path_len + 1, entry->d_name, dir_len);
+                dir_path[path_len + dir_len + 1] = '\0';
+
+                if (entry->d_type == DT_DIR) {
+                    clear_dir(dir_path);
+                } else {
+                    unlink(dir_path);
+                }
+
+                free(dir_path);
+            }
+
+            closedir(dir);
         } else {
             warn("mkdir");
             return false;
@@ -289,7 +404,7 @@ static bool setup_tempdir(void) {
 }
 
 static void shutdown_services(void) {
-    atomic_store_explicit(&shutting_down, true, memory_order_relaxed);
+    shutting_down = true;
 
     printf("stopping services\n");
     fflush(stdout);
@@ -301,7 +416,7 @@ static void shutdown_services(void) {
         warn("clock_gettime(CLOCK_MONOTONIC)");
         kill_services(SIGKILL);
     } else {
-        deadline.tv_sec += SHUTDOWN_TIMEOUT;
+        deadline.tv_sec += SHUTDOWN_TIMEOUT_SECS;
 
         while (services_running()) {
             int status;
@@ -365,6 +480,12 @@ static void shutdown_services(void) {
         warn("waitpid");
         break;
     }
+
+    for (struct service* service = service_list; service; service = service->next) {
+        if (service->log_fd >= 0) {
+            close(service->log_fd);
+        }
+    }
 }
 
 static void signal_handler(int signum) {
@@ -376,6 +497,17 @@ static void signal_handler(int signum) {
 }
 
 bool start_service(struct service* service) {
+    if (service->log_fd < 0) {
+        char log_path[128];
+        snprintf(log_path, sizeof(log_path), "/var/log/%s.log", service->name);
+
+        service->log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND);
+        if (service->log_fd < 0) {
+            warn("open(%s)", log_path);
+            return false;
+        }
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         warn("fork");
@@ -383,9 +515,30 @@ bool start_service(struct service* service) {
     }
 
     if (pid == 0) {
-        if (!redirect_service_stdio()) {
+        sigset_t empty_mask;
+        sigemptyset(&empty_mask);
+
+        if (sigprocmask(SIG_SETMASK, &empty_mask, NULL) < 0) {
             _Exit(EXIT_FAILURE);
         }
+
+        int null = open(_PATH_DEVNULL, O_RDWR);
+        if (null < 0) {
+            _Exit(EXIT_FAILURE);
+        }
+
+        if (dup2(null, STDIN_FILENO) < 0) {
+            _Exit(EXIT_FAILURE);
+        }
+        if (dup2(service->log_fd, STDOUT_FILENO) < 0) {
+            _Exit(EXIT_FAILURE);
+        }
+        if (dup2(service->log_fd, STDERR_FILENO) < 0) {
+            _Exit(EXIT_FAILURE);
+        }
+
+        close(null);
+        close(service->log_fd);
 
         execv(service->argv[0], service->argv);
         _Exit(EXIT_FAILURE);
@@ -394,7 +547,7 @@ bool start_service(struct service* service) {
     service->pid = pid;
     service->state = SERVICE_RUNNING;
 
-    printf("started service %s (pid: %d)\n", service->name, pid);
+    dprintf(service->log_fd, "started service %s (pid: %d)\n", service->name, pid);
     return true;
 }
 
@@ -408,7 +561,9 @@ int main(void) {
         errx(EXIT_FAILURE, "failed to load config");
     }
 
-    set_hostname(config);
+    if (!set_hostname(config)) {
+        warnx("failed to set system hostname");
+    }
 
     if (!load_services(config, &service_list)) {
         errx(EXIT_FAILURE, "failed to load services");
@@ -416,9 +571,11 @@ int main(void) {
 
     config_free(config);
 
-    struct sigaction sa;
-    sa.sa_flags = 0;
-    sa.sa_handler = signal_handler;
+    struct sigaction sa = {
+        .sa_handler = signal_handler,
+        .sa_flags = 0,
+    };
+
     sigemptyset(&sa.sa_mask);
 
     if (sigaction(SIGINT, &sa, NULL) < 0) {
@@ -427,6 +584,27 @@ int main(void) {
     if (sigaction(SIGUSR1, &sa, NULL) < 0) {
         err(EXIT_FAILURE, "sigaction(SIGUSR1)");
     }
+    if (sigaction(SIGCHLD, &sa, NULL) < 0) {
+        err(EXIT_FAILURE, "sigaction(SIGCHLD)");
+    }
+
+    sigset_t block_mask;
+    sigset_t original_mask;
+    sigset_t suspend_mask;
+
+    sigemptyset(&block_mask);
+    sigaddset(&block_mask, SIGINT);
+    sigaddset(&block_mask, SIGUSR1);
+    sigaddset(&block_mask, SIGCHLD);
+
+    if (sigprocmask(SIG_BLOCK, &block_mask, &original_mask) < 0) {
+        err(EXIT_FAILURE, "sigprocmask");
+    }
+
+    suspend_mask = original_mask;
+    sigdelset(&suspend_mask, SIGINT);
+    sigdelset(&suspend_mask, SIGUSR1);
+    sigdelset(&suspend_mask, SIGCHLD);
 
     if (!mount_pseudofs()) {
         errx(EXIT_FAILURE, "failed to mount pseudo filesystems");
@@ -451,34 +629,29 @@ int main(void) {
 
     for (;;) {
         if (powerctl_op) {
-            shutdown_services();
+            int op = powerctl_op;
 
+            shutdown_services();
             sync();
 
-            powerctl(powerctl_op);
+            powerctl(op);
             __builtin_unreachable();
         }
 
         int status;
+        pid_t pid;
 
-        pid_t pid = waitpid(-1, &status, 0);
-        if (pid < 0) {
-            if (errno == EINTR) {
-                continue;
-            } else if (errno == ECHILD) {
-                pause();
-                continue;
+        while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+            struct service* service = find_service(pid);
+            if (service) {
+                exit_service(service, status);
             }
+        }
 
+        if (pid < 0 && errno != ECHILD && errno != EINTR) {
             warn("waitpid");
-            continue;
         }
 
-        struct service* service = find_service(pid);
-        if (service) {
-            exit_service(service, status);
-        }
+        sigsuspend(&suspend_mask);
     }
-
-    __builtin_unreachable();
 }

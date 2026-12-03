@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <err.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -45,6 +46,14 @@ static const unsigned char BASE64_DECODE_TABLE[256] = {
 };
 
 __attribute__((nonstring)) static const char BASE64_ENCODE_TABLE[64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static ssize_t decode_block(const unsigned char* in, ssize_t in_size, unsigned char* out);
+static ssize_t decode_final(const unsigned char* in, ssize_t in_size, unsigned char* out);
+static int decode_file(const char* filename, int fd);
+static ssize_t encode_block(const unsigned char* in, ssize_t in_size, unsigned char* out);
+static int encode_file(const char* filename, int fd, size_t wrap_column);
+static int write_all(int fd, const void* buf, size_t len);
+static int write_encoded(const unsigned char* buf, size_t len, size_t* column, size_t wrap_column);
 
 static ssize_t decode_block(const unsigned char* in, ssize_t in_size, unsigned char* out) {
     ssize_t in_index = 0;
@@ -112,18 +121,32 @@ static int decode_file(const char* filename, int fd) {
     unsigned char in_buf[BUF_SIZE + 4];
     unsigned char out_buf[(BUF_SIZE * 3) / 4];
 
-    ssize_t carry = 0;
+    size_t carry = 0;
 
-    ssize_t nread;
-    while ((nread = read(fd, in_buf + carry, BUF_SIZE - carry)) > 0) {
-        ssize_t j = 0;
-        for (ssize_t i = 0; i < carry + nread; i++) {
-            if (isspace((unsigned char) in_buf[i])) {
+    for (;;) {
+        ssize_t nread;
+        do {
+            nread = read(fd, in_buf + carry, BUF_SIZE);
+        } while (nread < 0 && errno == EINTR);
+
+        if (nread < 0) {
+            warn("read(%s)", filename);
+            return EXIT_FAILURE;
+        }
+
+        if (nread == 0) {
+            break;
+        }
+
+        size_t j = 0;
+
+        for (size_t i = 0; i < carry + (size_t) nread; i++) {
+            if (!isspace((unsigned char) in_buf[i])) {
                 in_buf[j++] = in_buf[i];
             }
         }
 
-        ssize_t full = (j / 4) * 4;
+        size_t full = (j / 4) * 4;
 
         ssize_t out_size = decode_block(in_buf, full, out_buf);
         if (out_size < 0) {
@@ -131,29 +154,26 @@ static int decode_file(const char* filename, int fd) {
             return EXIT_FAILURE;
         }
 
-        if (write(STDOUT_FILENO, out_buf, out_size) != out_size) {
+        if (write_all(STDOUT_FILENO, out_buf, (size_t) out_size) < 0) {
             err(EXIT_FAILURE, "write(stdout)");
         }
 
         carry = j - full;
+
         if (carry > 0) {
             memmove(in_buf, in_buf + full, carry);
         }
     }
 
-    if (nread < 0) {
-        warn("read(%s)", filename);
-        return EXIT_FAILURE;
-    }
-
     if (carry > 0) {
         ssize_t out_size = decode_final(in_buf, carry, out_buf);
+
         if (out_size < 0) {
             warnx("invalid input");
             return EXIT_FAILURE;
         }
 
-        if (write(STDOUT_FILENO, out_buf, out_size) != out_size) {
+        if (write_all(STDOUT_FILENO, out_buf, (size_t) out_size) < 0) {
             err(EXIT_FAILURE, "write(stdout)");
         }
     }
@@ -192,39 +212,137 @@ static ssize_t encode_block(const unsigned char* in, ssize_t in_size, unsigned c
     return o;
 }
 
-static int encode_file(const char* filename, int fd) {
-    unsigned char in_buf[BUF_SIZE];
-    unsigned char out_buf[((BUF_SIZE * 4) / 3) + 4];
+static int encode_file(const char* filename, int fd, size_t wrap_column) {
+    unsigned char in_buf[BUF_SIZE + 2];
+    unsigned char out_buf[((BUF_SIZE + 2) / 3) * 4];
 
-    ssize_t nread;
-    while ((nread = read(fd, in_buf, sizeof(in_buf))) > 0) {
-        ssize_t out_size = encode_block(in_buf, nread, out_buf);
-        if (write(STDOUT_FILENO, out_buf, out_size) != out_size) {
+    size_t carry = 0;
+    size_t column = 0;
+
+    for (;;) {
+        ssize_t nread;
+        do {
+            nread = read(fd, in_buf + carry, BUF_SIZE);
+        } while (nread < 0 && errno == EINTR);
+
+        if (nread < 0) {
+            warn("read(%s)", filename);
+            return EXIT_FAILURE;
+        }
+
+        if (nread == 0) {
+            break;
+        }
+
+        size_t total = carry + (size_t)nread;
+        size_t full = total - total % 3;
+
+        if (full > 0) {
+            ssize_t out_size = encode_block(in_buf, full, out_buf);
+
+            if (write_encoded(out_buf, (size_t) out_size, &column, wrap_column) < 0) {
+                err(EXIT_FAILURE, "write(stdout)");
+            }
+        }
+
+        carry = total - full;
+
+        if (carry > 0) {
+            memmove(in_buf, in_buf + full, carry);
+        }
+    }
+
+    if (carry > 0) {
+        ssize_t out_size = encode_block(in_buf, carry, out_buf);
+        if (write_encoded(out_buf, (size_t)out_size, &column, wrap_column) < 0) {
             err(EXIT_FAILURE, "write(stdout)");
         }
     }
 
-    if (nread < 0) {
-        warn("read(%s)", filename);
-        return EXIT_FAILURE;
+    if (column > 0) {
+        if (write_all(STDOUT_FILENO, "\n", 1) < 0) {
+            err(EXIT_FAILURE, "write(stdout)");
+        }
     }
 
     return EXIT_SUCCESS;
 }
 
+static int write_all(int fd, const void* buf, size_t len) {
+    const unsigned char* p = buf;
+
+    while (len > 0) {
+        ssize_t n = write(fd, p, len);
+
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            return -1;
+        }
+
+        if (n == 0) {
+            errno = EIO;
+            return -1;
+        }
+
+        p += n;
+        len -= n;
+    }
+
+    return 0;
+}
+
+static int write_encoded(const unsigned char* buf, size_t len, size_t* column, size_t wrap_column) {
+    if (wrap_column == 0) {
+        return write_all(STDOUT_FILENO, buf, len);
+    }
+
+    for (size_t i = 0; i < len; i++) {
+        if (write_all(STDOUT_FILENO, &buf[i], 1) < 0) {
+            return -1;
+        }
+
+        if (++*column == wrap_column) {
+            if (write_all(STDOUT_FILENO, "\n", 1) < 0) {
+                return -1;
+            }
+
+            *column = 0;
+        }
+    }
+
+    return 0;
+
+}
+
 static void usage(void) {
-    fprintf(stderr, "usage: base64 [-d] [FILE]\n");
+    fprintf(stderr, "usage: base64 [-d] [-w COLS] [FILE]\n");
     exit(EXIT_FAILURE);
 }
 
 int main(int argc, char* argv[]) {
     bool decode = false;
+    size_t wrap_column = 76;
+
+    char* end_ptr;
 
     int c;
-    while ((c = getopt(argc, argv, "d")) != -1) {
+    while ((c = getopt(argc, argv, "dw:")) != -1) {
         switch (c) {
             case 'd':
                 decode = true;
+                break;
+            case 'w':
+                errno = 0;
+
+                wrap_column = strtoul(optarg, &end_ptr, 10);
+                if (errno != 0 || optarg == end_ptr || *end_ptr) {
+                    warnx("invalid column count: '%s'", optarg);
+                    usage();
+                }
+
                 break;
             default:
                 usage();
@@ -253,7 +371,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    int ret = decode ? decode_file(filename, fd) : encode_file(filename, fd);
+    int ret = decode ? decode_file(filename, fd) : encode_file(filename, fd, wrap_column);
 
     if (fd != STDIN_FILENO) {
         close(fd);

@@ -1,5 +1,6 @@
 sh_sources = files(
   'builtins.c',
+  'execute.c',
   'history.c',
   'interactive.c',
   'sh.c',

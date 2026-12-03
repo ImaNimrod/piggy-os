@@ -107,7 +107,7 @@ static void print_mac(const unsigned char* mac) {
 static void print_ip(const struct sockaddr_in *addr) {
     char buf[INET_ADDRSTRLEN];
 
-    if (inet_ntop(AF_INET, &addr->sin_addr, buf, sizeof(buf)) == NULL) {
+    if (!inet_ntop(AF_INET, &addr->sin_addr, buf, sizeof(buf))) {
         printf("?");
         return;
     }

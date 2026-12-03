@@ -1,9 +1,10 @@
-.TH READLINK "1" "July 2026" "PiggyOS" "User Commands"
+.TH READLINK "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 readlink \- print resolved symbolic links or canonical file names
 
 .SH SYNOPSIS
+
 .B readlink
 [\fI\,OPTION\/\fR]... \fI\,FILE\/\fR...
 
@@ -16,15 +17,15 @@ Print reference of a symbolic link or canonical file name.
 
 .TP
 .B \-f
-canonicalize paths by following every symlink in every component of the path
+Canonicalize paths by following every symlink in every component of the path.
 
 .TP
 .B \-q
-supress most errors
+Supress most errors.
 
 .TP
 .B \-z
-line delimiter is NUL, not newline
+Line delimiter is NUL, not newline.
 
 .SH SEE ALSO
 \fBrealpath\fR(1)
@@ -36,5 +37,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

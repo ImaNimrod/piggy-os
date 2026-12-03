@@ -1,9 +1,10 @@
-.TH UNAME "1" "July 2026" "PiggyOS" "User Commands"
+.TH UNAME "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 uname \- print system information
 
 .SH SYNOPSIS
+
 .B uname
 [\fI\,OPTION\/\fR]...
 
@@ -11,33 +12,35 @@ uname \- print system information
 
 .PP
 Print certain system information.
-With no OPTION(s), the default is equivalvent to the \fB\-s\fP.
+
+.PP
+With no OPTION(s), the default is equivalvent to the \fB\-s\fR.
 
 .SH OPTIONS
 
 .TP
 .B \-a
-print all information, in order of the subsequent options
+Print all information, in order of the subsequent options.
 
 .TP
 .B \-s
-print the kernel name
+Print the kernel name.
 
 .TP
 .B \-n
-print the hostname
+Print the hostname.
 
 .TP
 .B \-r
-print the kernel release
+Print the kernel release.
 
 .TP
 .B \-v
-print the kernel version
+Print the kernel version.
 
 .TP
 .B \-m
-print the machine hardware architecture name
+Print the machine hardware architecture name.
 
 .SH AUTHOR
 Written by nimrod.
@@ -46,5 +49,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

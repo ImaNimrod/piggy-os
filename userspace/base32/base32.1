@@ -1,9 +1,10 @@
-.TH BASE32 "1" "July 2026" "PiggyOS" "User Commands"
+.TH BASE32 "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 base32 \- base32 encode or decode data and print it to standard output
 
 .SH SYNOPSIS
+
 .B base32
 [\fI\,OPTION\/\fR]... [\fI\,FILE\/\fR]
 
@@ -19,7 +20,11 @@ With no FILE, or when FILE is \-, read standard input.
 
 .TP
 .B \-d
-decode data
+Decode data instead of encoding it.
+
+.TP
+.B \-w COLS
+Wrap encoded lines after COLS character (default 76). Use 0 to disable line wrapping.
 
 .SH SEE ALSO
 \fBbase64\fR(1)
@@ -31,5 +36,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

@@ -921,12 +921,10 @@ int main(int argc, char* argv[]) {
             err(EXIT_FAILURE, "socket");
         }
 
-        /*
         int enabled = 1;
         if (setsockopt(ctx->sockfd, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled)) < 0) {
             err(EXIT_FAILURE, "setsockopt(SO_BROADCAST)");
         }
-        */
 
         struct ifreq ifr = {};
         strcpy(ifr.ifr_name, ctx->interface_name);

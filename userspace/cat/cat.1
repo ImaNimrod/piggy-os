@@ -1,9 +1,10 @@
-.TH CAT "1" "July 2026" "PiggyOS" "User Commands"
+.TH CAT "1" "December 2026" "PiggyOS" "User Commands"
 
 .SH NAME
 cat \- concatenate files and print to the standard output
 
 .SH SYNOPSIS
+
 .B cat
 [\fI\,FILE\/\fR]...
 
@@ -16,7 +17,12 @@ Concatenate FILE(s) to standard output.
 With no FILE, or when FILE is \-, read standard input.
 
 .SH OPTIONS
-None.
+
+.TP \-b
+Number nonempty output lines, overrides \fB-n\fR.
+
+.TP \-n
+Number all output lines.
 
 .SH AUTHOR
 Written by nimrod.
@@ -25,5 +31,5 @@ Written by nimrod.
 Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
 
 .SH COPYRIGHT
-Copyright \(co 2026 nimrod
+Copyright (c) 2026 nimrod
 License MIT: The MIT License <https://mit-license.org/>.

@@ -10,10 +10,19 @@
 
 static char* buf;
 
+static size_t line_number;
+static bool line_start;
+
+static bool number = false;
+static bool number_nonblank = false;
+
+static int do_cat(const char* filename, int fd);
+static int write_all(int fd, const void* data, size_t len);
+static int write_line_number(size_t number);
+
 static int do_cat(const char* filename, int fd) {
     for (;;) {
         ssize_t nread = read(fd, buf, BUFSIZE);
-
         if (nread < 0) {
             if (errno == EINTR) {
                 continue;
@@ -27,82 +36,149 @@ static int do_cat(const char* filename, int fd) {
             break;
         }
 
-        ssize_t written = 0;
-
-        while (written < nread) {
-            ssize_t n = write(STDOUT_FILENO, buf + written, (size_t)(nread - written));
-
-            if (n < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-
+        if (!number && !number_nonblank) {
+            if (write_all(STDOUT_FILENO, buf, (size_t)nread) < 0) {
                 err(EXIT_FAILURE, "write(stdout)");
             }
 
-            if (n == 0) {
-                errx(EXIT_FAILURE, "write(stdout): no progress");
+            continue;
+        }
+
+        size_t i = 0;
+        while (i < (size_t) nread) {
+            if (line_start) {
+                bool blank = buf[i] == '\n';
+
+                if (number && (!number_nonblank || !blank)) {
+                    if (write_line_number(++line_number) < 0) {
+                        err(EXIT_FAILURE, "write(stdout)");
+                    }
+                }
+
+                line_start = false;
             }
 
-            written += n;
+            size_t start = i;
+
+            while (i < (size_t) nread && buf[i] != '\n') {
+                i++;
+            }
+
+            if (i < (size_t) nread) {
+                i++;
+                line_start = true;
+            }
+
+            if (write_all(STDOUT_FILENO, buf + start, i - start) < 0) {
+                err(EXIT_FAILURE, "write(stdout)");
+            }
         }
     }
 
     return EXIT_SUCCESS;
 }
 
+static int write_all(int fd, const void* data, size_t len) {
+    const char* p = data;
+
+    while (len > 0) {
+        ssize_t n = write(fd, p, len);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+
+        if (n == 0) {
+            errno = EIO;
+            return -1;
+        }
+
+        p += n;
+        len -= (size_t) n;
+    }
+
+    return 0;
+}
+
+static int write_line_number(size_t number) {
+    char prefix[32];
+    int len = snprintf(prefix, sizeof(prefix), "%6zu\t", number);
+
+    if (len < 0 || (size_t) len >= sizeof(prefix)) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+
+    return write_all(STDOUT_FILENO, prefix, (size_t)len);
+}
+
 static void usage(void) {
-    fprintf(stderr, "usage: cat [FILE]...\n");
+    fprintf(stderr, "usage: cat [-nb] [FILE]...\n");
     exit(EXIT_FAILURE);
 }
 
 int main(int argc, char* argv[]) {
-    while (getopt(argc, argv, "") != -1) {
-        usage();
+    int c;
+    while ((c = getopt(argc, argv, "nb")) != -1) {
+        switch (c) {
+            case 'n':
+                number = true;
+                break;
+            case 'b':
+                number_nonblank = true;
+                break;
+            default:
+                usage();
+        }
+    }
+
+    if (number_nonblank) {
+        number = true;
     }
 
     argc -= optind;
     argv += optind;
 
     if (!(buf = malloc(BUFSIZE))) {
-        errx(EXIT_FAILURE, "malloc");
+        err(EXIT_FAILURE, "malloc");
     }
 
-    int ret = EXIT_SUCCESS;
+    int ret;
 
-    char* filename;
-    int fd;
+    if (argc == 0) {
+        ret = do_cat("stdin", STDIN_FILENO);
+        goto end;
+    }
 
-    int i = 0;
-    while (argv[i] || i == 0) {
-        if (!argv[i] || strcmp(argv[i], "-") == 0) {
+    for (int i = 0; i < argc; i++) {
+        const char* filename = argv[i];
+
+        int fd;
+        if (strcmp(filename, "-") == 0) {
             filename = "stdin";
             fd = STDIN_FILENO;
         } else {
-            filename = argv[i];
             fd = open(filename, O_RDONLY);
         }
 
         if (fd < 0) {
             warn("cannot open '%s'", filename);
             ret = EXIT_FAILURE;
-        } else {
-            if (do_cat(filename, fd) != EXIT_SUCCESS) {
-                ret = EXIT_FAILURE;
-            }
-
-            if (fd != STDIN_FILENO) {
-                close(fd);
-            }
+            continue;
         }
 
-        if (!argv[i]) {
-            break;
+        if (do_cat(filename, fd) != EXIT_SUCCESS) {
+            ret = EXIT_FAILURE;
         }
 
-        i++;
+        if (fd != STDIN_FILENO) {
+            close(fd);
+        }
     }
 
+end:
     free(buf);
     return ret;
 }
