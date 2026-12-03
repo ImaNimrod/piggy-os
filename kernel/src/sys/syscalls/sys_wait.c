@@ -23,7 +23,6 @@ void sys_wait(struct registers* r) {
         return;
     }
 
-
     bool check_pgid = false;
 
     if (pid < -1 || pid == 0) {

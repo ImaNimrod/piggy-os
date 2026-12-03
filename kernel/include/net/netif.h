@@ -70,6 +70,7 @@ extern spinlock_t netif_list_lock;
 
 struct netif* netif_find(const char* name);
 void netif_register(struct netif* netif);
+void netif_unregister(struct netif* netif);
 
 void net_init(void);
 

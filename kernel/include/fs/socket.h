@@ -6,21 +6,26 @@
 #include <net/netif.h>
 #include <utils/mutex.h>
 
-#define AF_UNSPEC   0
-#define AF_INET     1
-#define AF_UNIX     2
+#define AF_UNSPEC       0
+#define AF_INET         1
+#define AF_UNIX         2
 
-#define SOCK_DGRAM  1
-#define SOCK_RAW    2
-#define SOCK_STREAM 3
+#define SOCK_DGRAM      1
+#define SOCK_RAW        2
+#define SOCK_STREAM     3
 
 #define IPPROTO_ICMP    1
 #define IPPROTO_TCP     6
 #define IPPROTO_UDP     17
 
-#define SHUT_RD     (1 << 0)
-#define SHUT_WR     (1 << 1)
-#define SHUT_RDWR   (SHUT_RD | SHUT_WR)
+#define SHUT_RD         (1 << 0)
+#define SHUT_WR         (1 << 1)
+#define SHUT_RDWR       (SHUT_RD | SHUT_WR)
+
+#define SOL_SOCKET      1
+
+#define SO_BROADCAST    1
+#define SO_TYPE         2
 
 #define SIOCGIFNAME     0x8910
 #define SIOCGIFCONF     0x8912
@@ -59,9 +64,12 @@ struct socket_node {
     struct stat stat;
 
     struct socket_ops* sockops;
+    int socket_type;
+
+    bool broadcast;
+    struct netif* bound_netif;
 
     int shutdown;
-    struct netif* bound_netif;
 
     mutex_t mutex;
 };

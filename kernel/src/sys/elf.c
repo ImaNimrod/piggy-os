@@ -6,32 +6,32 @@
 #include <utils/random.h>
 #include <utils/string.h>
 
-#define ELFMAG "\177ELF"
+#define ELFMAG          "\177ELF"
 
-#define EI_MAG0     0
-#define EI_MAG1     1
-#define EI_MAG2     2
-#define EI_MAG3     3
-#define EI_CLASS    4
-#define EI_DATA     5
-#define EI_VERSION  6
-#define EI_OSABI    7
-#define EI_PAD      8
+#define EI_MAG0         0
+#define EI_MAG1         1
+#define EI_MAG2         2
+#define EI_MAG3         3
+#define EI_CLASS        4
+#define EI_DATA         5
+#define EI_VERSION      6
+#define EI_OSABI        7
+#define EI_PAD          8
 
 #define ELFCLASS64      2
 #define ELFDATA2LSB     1
 #define ELFOSABI_NONE   0
 
-#define ET_EXEC     2
-#define ET_DYN      3
+#define ET_EXEC         2
+#define ET_DYN          3
 
-#define PT_LOAD     1
-#define PT_INTERP   3
-#define PT_PHDR     6
+#define PT_LOAD         1
+#define PT_INTERP       3
+#define PT_PHDR         6
 
-#define PF_R 0x4
-#define PF_W 0x2
-#define PF_X 0x1
+#define PF_R            0x4
+#define PF_W            0x2
+#define PF_X            0x1
 
 struct elf_header {
     uint8_t e_ident[16];
@@ -50,6 +50,8 @@ struct elf_header {
     uint16_t e_shstrndx;
 };
 
+static_assert(sizeof(struct elf_header) == 64);
+
 struct elf_program_header {
     uint32_t p_type;
     uint32_t p_flags;
@@ -60,6 +62,8 @@ struct elf_program_header {
     uint64_t p_memsz;
     uint64_t p_align;
 };
+
+static_assert(sizeof(struct elf_program_header) == 56);
 
 static bool elf_verify(struct elf_header* header) {
     if (memcmp(header->e_ident, ELFMAG, 4)) {
@@ -75,6 +79,10 @@ static bool elf_verify(struct elf_header* header) {
     }
 
     if (header->e_machine != 0x3e || header->e_version != 1) {
+        return false;
+    }
+
+    if (header->e_ehsize != sizeof(struct elf_header) || header->e_phentsize != sizeof(struct elf_program_header)) {
         return false;
     }
 
@@ -107,54 +115,83 @@ int elf_load(struct vmm_context* vmm_context, uintptr_t load_base, struct vfs_no
     auxvals->at_entry.type = AT_ENTRY;
     auxvals->at_null = (struct auxval) { .type = AT_NULL, .value = 0 };
 
-    struct elf_program_header pheader;
+    size_t pheader_size = header.e_phnum * sizeof(struct elf_program_header);
+
+    struct elf_program_header* pheaders = kmalloc(pheader_size);
+    if (!pheaders) {
+        ret = -ENOMEM;
+        goto end;
+    }
+
+    if ((ret = node->ops->read(node, pheaders, pheader_size, header.e_phoff, 0)) < 0) {
+        kfree(pheaders);
+        goto end;
+    }
 
     for (size_t i = 0; i < header.e_phnum; i++) {
-        if ((ret = node->ops->read(node, (void*) &pheader, header.e_phentsize, header.e_phoff + (i * header.e_phentsize), 0)) < 0) {
-            goto end;
-        }
+        struct elf_program_header* pheader = &pheaders[i];
 
-        switch (pheader.p_type) {
+        switch (pheader->p_type) {
             case PT_LOAD:
-                size_t misalign = pheader.p_vaddr & (PAGE_SIZE_4KB - 1);
-                size_t page_count = DIV_CEIL(pheader.p_memsz + misalign, PAGE_SIZE_4KB);
+                if (pheader->p_filesz > pheader->p_memsz) {
+                    ret = -ENOEXEC;
+                    goto end;
+                }
+
+                size_t misalign = pheader->p_vaddr & (PAGE_SIZE_4KB - 1);
+                size_t page_count = DIV_CEIL(pheader->p_memsz + misalign, PAGE_SIZE_4KB);
 
                 uintptr_t paddr = pmm_alloc(page_count);
 
                 int prot = PROT_READ;
-                if (pheader.p_flags & PF_W) {
+                if (pheader->p_flags & PF_W) {
                     prot |= PROT_WRITE;
                 }
-                if (pheader.p_flags & PF_X) {
+                if (pheader->p_flags & PF_X) {
                     prot |= PROT_EXEC;
                 }
 
-                vmm_map(vmm_context, load_base + ALIGN_DOWN(pheader.p_vaddr, PAGE_SIZE_4KB), page_count * PAGE_SIZE_4KB,
-                        prot, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, NULL, 0, paddr);
-
-                if ((ret = node->ops->read(node, (void*) (paddr + HIGH_VMA + misalign), pheader.p_filesz, pheader.p_offset, 0)) < 0) {
+                if (!vmm_map(vmm_context, load_base + ALIGN_DOWN(pheader->p_vaddr, PAGE_SIZE_4KB), page_count * PAGE_SIZE_4KB,
+                            prot, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, NULL, 0, paddr)) {
+                    ret = -ENOMEM;
                     goto end;
                 }
 
-                if (pheader.p_memsz > pheader.p_filesz) {
-                    memset((void*) (paddr + HIGH_VMA + misalign + pheader.p_filesz), 0, pheader.p_memsz - pheader.p_filesz);
+                if ((ret = node->ops->read(node, (void*) (paddr + HIGH_VMA + misalign), pheader->p_filesz, pheader->p_offset, 0)) < 0) {
+                    goto end;
                 }
+
+                if (pheader->p_memsz > pheader->p_filesz) {
+                    memset((void*) (paddr + HIGH_VMA + misalign + pheader->p_filesz), 0, pheader->p_memsz - pheader->p_filesz);
+                }
+
                 break;
             case PT_INTERP:
-                char* buf = kmalloc(pheader.p_filesz);
+                if (pheader->p_filesz < 2 || pheader->p_filesz > PATH_MAX_LEN) {
+                    ret = -ENOEXEC;
+                    goto end;
+                }
+
+                char* buf = kmalloc(pheader->p_filesz);
                 if (unlikely(!buf)) {
                     ret = -ENOMEM;
                     goto end;
                 }
 
-                if ((ret = node->ops->read(node, buf, pheader.p_filesz, pheader.p_offset, 0)) < 0) {
+                if ((ret = node->ops->read(node, buf, pheader->p_filesz, pheader->p_offset, 0)) < 0) {
+                    goto end;
+                }
+
+                if (buf[pheader->p_filesz - 1] != '\0') {
+                    kfree(buf);
+                    ret = -ENOEXEC;
                     goto end;
                 }
 
                 *interpreter = buf;
                 break;
             case PT_PHDR:
-                auxvals->at_phdr.value = pheader.p_vaddr;
+                auxvals->at_phdr.value = load_base + pheader->p_vaddr;
                 break;
         }
     }

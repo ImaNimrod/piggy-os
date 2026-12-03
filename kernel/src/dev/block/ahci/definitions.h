@@ -5,7 +5,6 @@
 #include <sys/process.h>
 #include <utils/semaphore.h>
 #include <utils/spinlock.h>
-#include <utils/vector.h>
 
 #define ATA_COMMAND_READ_DMA        0xc8
 #define ATA_COMMAND_READ_DMA_EXT    0x25
@@ -174,9 +173,13 @@ typedef enum {
 
 struct ahci_controller {
     volatile struct hba_registers* hba_registers;
+
     uint8_t port_count;
     uint8_t slot_count;
-    vector_t* devices;
+
+    uint8_t irq_vector;
+
+    struct ahci_device* devices[32];
 };
 
 struct ahci_queued_command {

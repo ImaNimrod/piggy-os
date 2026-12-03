@@ -83,10 +83,11 @@ void isr_handler(struct registers* r) {
     }
 
     struct isr_table_entry* entry = &isrs[r->int_number];
+    isr_handler_t handler = entry->handler;
 
     if (r->int_number < EXCEPTION_NUM) {
-        if (likely(entry->handler)) {
-            entry->handler(r, entry->arg);
+        if (likely(handler)) {
+            handler(r, entry->arg);
         } else {
             kpanic(r, false, "unhandled exception: %s", EXCEPTION_MESSAGES[r->int_number]);
         }
@@ -94,8 +95,8 @@ void isr_handler(struct registers* r) {
         goto end;
     }
 
-    if (likely(entry->handler != NULL)) {
-        entry->handler(r, entry->arg);
+    if (likely(handler)) {
+        handler(r, entry->arg);
     }
 
     lapic_eoi();

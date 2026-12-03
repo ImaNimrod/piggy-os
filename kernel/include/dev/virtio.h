@@ -75,12 +75,16 @@ struct virtio_queue {
     uint16_t size;
     uint16_t last_used;
 
+    uintptr_t buf_paddr;
+    size_t buf_size;
+
     volatile struct virtio_queue_descriptor* descriptors;
     volatile struct virtio_queue_available* available;
     volatile struct virtio_queue_used* used;
     volatile uint16_t* notify;
 
     spinlock_t lock;
+    atomic_bool shutdown;
 };
 
 struct virtio_device {
@@ -93,15 +97,19 @@ struct virtio_device {
     uint32_t notify_offset_multiplier;
 
     struct virtio_queue* queues;
+
+    void* private;
 };
 
 uint64_t virtio_negotiate_features(struct virtio_device* dev, uint64_t features);
 
 uint16_t virtio_queue_alloc_descriptor(struct virtio_queue* queue);
 void virtio_queue_free_descriptor(struct virtio_queue* queue, uint16_t descriptor);
-bool virtio_queue_init(struct virtio_device* dev, uint16_t queue_number, uint8_t irq_vector);
 uint16_t virtio_queue_insert(struct virtio_queue* queue, uint16_t descriptor);
 void virtio_queue_notify(struct virtio_queue* queue);
+
+bool virtio_queue_init(struct virtio_device* dev, uint16_t queue_number, uint8_t irq_vector);
+void virtio_queue_shutdown(struct virtio_device* dev, uint16_t queue_number);
 
 extern struct pci_driver virtio_driver;
 

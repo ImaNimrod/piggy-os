@@ -61,12 +61,14 @@
 #define SYS_SEND        57
 #define SYS_GETSOCKNAME 58
 #define SYS_GETPEERNAME 59
-#define SYS_SHUTDOWN    60
-#define SYS_SETHOSTNAME 61
-#define SYS_SYSINFO     62
-#define SYS_FUTEX       63
-#define SYS_PROCCTL     64
-#define SYS_POWERCTL    65
-#define SYS_ARCHCTL     66
+#define SYS_GETSOCKOPT  60
+#define SYS_SETSOCKOPT  61
+#define SYS_SHUTDOWN    62
+#define SYS_SETHOSTNAME 63
+#define SYS_SYSINFO     64
+#define SYS_FUTEX       65
+#define SYS_PROCCTL     66
+#define SYS_POWERCTL    67
+#define SYS_ARCHCTL     68
 
 #endif /* _KERNEL_SYSCALL_H */

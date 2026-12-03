@@ -47,11 +47,9 @@ static size_t mcfg_entry_count;
 static struct slab_cache* pci_device_cache;
 static vector_t* pci_devices;
 static struct pci_driver* pci_drivers[] = {
-    /*
     &ahci_driver,
-    &nvme_driver,
-    */
     &e1000_driver,
+    &nvme_driver,
     &virtio_driver,
 };
 
@@ -424,6 +422,7 @@ void pci_set_command_flags(struct pci_device* dev, uint16_t flags, bool set) {
     } else {
         command &= ~flags;
     }
+
     pci_write(dev, PCI_CONFIG_COMMAND, command, 2);
 }
 
@@ -518,11 +517,13 @@ void pci_init(void) {
                 if (driver->match_condition & PCI_DRIVER_MATCH_DEVICE_ID) {
                     for (size_t k = 0; k < driver->match_data.device_count; k++) {
                         if (driver->match_data.device_ids[k] == dev->device_id) {
+                            dev->driver = driver;
                             driver->init(dev);
                             break;
                         }
                     }
                 } else {
+                    dev->driver = driver;
                     driver->init(dev);
                 }
             } else if (driver->match_condition & PCI_DRIVER_MATCH_ADDRESS) {
@@ -536,8 +537,25 @@ void pci_init(void) {
                     continue;
                 }
 
+                dev->driver = driver;
                 driver->init(dev);
             }
         }
     }
+}
+
+void pci_shutdown(void) {
+    klog("[pci] shutting down PCI devices...\n");
+
+    for (size_t i = 0; i < vector_size(pci_devices); i++) {
+        struct pci_device* dev = *vector_get(pci_devices, i);
+        if (!dev->driver) {
+            continue;
+        }
+
+        dev->driver->shutdown(dev);
+        dev->driver = dev->private = NULL;
+    }
+
+    klog("[pci] shutdown complete\n");
 }

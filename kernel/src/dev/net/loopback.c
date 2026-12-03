@@ -39,9 +39,9 @@ struct netif* loopback_init(void) {
         kpanic(NULL, false, "failed to create loopback network interface");
     }
     netif->type = NETIF_TYPE_LO;
-    atomic_init(&netif->flags, IFF_UP | IFF_RUNNING | IFF_LOOPBACK);
+    netif->flags = IFF_UP | IFF_RUNNING | IFF_LOOPBACK;
     netif->mtu = 65535;
-    atomic_init(&netif->ip_id_counter, 0);
+    netif->ip_id_counter = 0;
 
     memset(netif->mac, 0, sizeof(mac_address_t));
     netif->ipv4_addr = IPV4_ADDRESS(127, 0, 0, 1);

@@ -114,7 +114,7 @@ void namespace_init(struct nvme_controller* controller, int id) {
     }
 
     struct nvme_namespace* namespace = kmalloc(sizeof(struct nvme_namespace));
-    if (unlikely(namespace == NULL)) {
+    if (unlikely(!namespace)) {
         kpanic(NULL, false, "failed to allocate memory for NVMe namespace");
     }
     namespace->id = id;

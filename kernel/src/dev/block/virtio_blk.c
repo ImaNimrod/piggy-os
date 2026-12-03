@@ -63,6 +63,8 @@ struct virtio_blk_device {
     uint64_t features;
     size_t io_size_blocks;
 
+    uint8_t irq_vector;
+
     struct thread** queue_waiters; 
     semaphore_t queue_semaphore;
 };
@@ -259,10 +261,13 @@ void virtio_blk_init(struct virtio_device* vio_dev) {
     }
 
     struct virtio_blk_device* device = kmalloc(sizeof(struct virtio_blk_device));
-    if (unlikely(device == NULL)) {
+    if (unlikely(!device)) {
         kpanic(NULL, false, "failed to allocate memory for VirtIO block device\n");
     }
+
     device->vio_dev = vio_dev;
+    vio_dev->private = device;
+
     device->features = features;
 
     size_t io_size = PAGE_SIZE_4KB;
@@ -283,19 +288,21 @@ void virtio_blk_init(struct virtio_device* vio_dev) {
     device->io_size_blocks = DIV_CEIL(io_size, block_size);
 
     device->queue_waiters = kmalloc(sizeof(struct thread*) * vio_dev->queues[0].size);
-    if (unlikely(device->queue_waiters == NULL)) {
+    if (unlikely(!device->queue_waiters)) {
         kpanic(NULL, false, "failed to allocate memory for VirtIO block device queued threads");
     }
 
     semaphore_init(&device->queue_semaphore, vio_dev->queues[0].size);
 
     isr_register_handler(vector, virtio_blk_irq_handler, device);
+    device->irq_vector = vector;
+
     mmio_write8(&vio_dev->common_config->status, mmio_read8(&vio_dev->common_config->status) | VIRTIO_STATUS_DRIVER_OK);
 
     klog("[virtio_blk] initialized VirtIO block device (size: %zuGB, block size: %zuB)\n", total_size / 1000000000, block_size);
 
     char name[10];
-    snprintf(name, sizeof(name) - 1, "vioblk%zu", virtio_blk_device_minor);
+    snprintf(name, sizeof(name) - 1, "vioblk%u", virtio_blk_device_minor);
 
     struct block_device block_device = {
         .cmd_handler = virtio_blk_cmd_handler,
@@ -312,4 +319,23 @@ void virtio_blk_init(struct virtio_device* vio_dev) {
     }
 
     virtio_blk_device_minor++;
+}
+
+void virtio_blk_shutdown(struct virtio_device* vio_dev) {
+    struct virtio_blk_device* device = vio_dev->private;
+
+    klog("[virtio_blk] shutting down VirtIO block device\n");
+
+    // Reset the device
+    mmio_write8(&vio_dev->common_config->status, 0);
+    while (mmio_read8(&vio_dev->common_config->status) != 0) {
+        pause();
+    }
+
+    // Free all memory
+    virtio_queue_shutdown(vio_dev, 0);
+    isr_unregister_handler(device->irq_vector);
+
+    kfree(device->queue_waiters);
+    kfree(device);
 }

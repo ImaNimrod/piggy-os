@@ -105,6 +105,12 @@ static int raw_connect(struct socket_node* node, const struct sockaddr* addr, so
     mutex_acquire(&socket->mutex);
 
     const struct sockaddr_in* in = (const struct sockaddr_in*) addr;
+
+    if (ntohl(in->sin_addr.s_addr) == BROADCAST_IPV4 && (!socket->broadcast || !socket->bound_netif)) {
+        mutex_release(&socket->mutex);
+        return -EACCES;
+    }
+
     socket->remote_addr = ntohl(in->sin_addr.s_addr);
     socket->connected = true;
 
@@ -118,6 +124,11 @@ static ssize_t raw_recv(struct socket_node* node, void* buf, size_t count, struc
     mutex_acquire(&socket->mutex);
 
     while (!socket->rx_head) {
+        if (socket->shutdown & SHUT_RD) {
+            mutex_release(&socket->mutex);
+            return 0;
+        }
+
         int ret = wait_queue_wait_mutex(&socket->rx_wq, &socket->mutex, true);
         if (ret < 0) {
             mutex_release(&socket->mutex);
@@ -217,6 +228,11 @@ static ssize_t raw_send(struct socket_node* node, const void* buf, size_t count,
         dest_addr = ntohl(in->sin_addr.s_addr);
     }
 
+    if (dest_addr == BROADCAST_IPV4 && (!socket->broadcast || !socket->bound_netif)) {
+        mutex_release(&socket->mutex);
+        return -EACCES;
+    }
+
     ipv4_protocol_t protocol = socket->protocol;
     struct netif* bound_netif = socket->bound_netif;
 
@@ -294,10 +310,13 @@ static int raw_shutdown(struct socket_node* node, int how) {
     }
 
     mutex_acquire(&node->mutex);
-
     node->shutdown |= how;
-
     mutex_release(&node->mutex);
+
+    if (how & SHUT_RD) {
+        wait_queue_wake_all(&((struct raw_socket*) node)->rx_wq);
+    }
+
     return 0;
 }
 
@@ -433,8 +452,6 @@ int raw_socket_create(ipv4_protocol_t protocol, struct socket_node** ret) {
     socket->protocol = protocol;
 
     wait_queue_init(&socket->rx_wq);
-
-    mutex_init(&socket->mutex);
 
     bool int_state = spinlock_acquire_irqsave(&raw_socket_list_lock);
     DLIST_PUSH_FRONT(raw_socket_list, socket, prev, next);

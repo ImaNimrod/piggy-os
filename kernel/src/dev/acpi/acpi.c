@@ -1,6 +1,7 @@
 #include <cpu/asm.h>
 #include <cpu/smp.h>
 #include <dev/acpi.h>
+#include <dev/pci.h>
 #include <errno.h>
 #include <mem/paging.h>
 #include <mem/pmm.h>
@@ -17,14 +18,22 @@
 
 static uintptr_t early_tables_paddr;
 
+static void shutdown_sequence(void);
+
 static void do_poweroff(uacpi_handle ctx) {
     (void) ctx;
 
     klog("[acpi] power button pressed, shutting down...\n");
 
+    shutdown_sequence();
+
     if (acpi_shutdown() < 0) {
         klog("[acpi] shutdown failed\n");
     }
+}
+
+static void shutdown_sequence(void) {
+    pci_shutdown();
 }
 
 static uacpi_interrupt_ret handle_power_button(uacpi_handle ctx) {
@@ -43,6 +52,8 @@ int acpi_reboot(void) {
         return -EIO;
     }
 
+    shutdown_sequence();
+
     disable_interrupts();
     cpu_halt_all();
     uacpi_reboot();
@@ -59,9 +70,10 @@ int acpi_shutdown(void) {
         return -EIO;
     }
 
+    shutdown_sequence();
+
     disable_interrupts();
     cpu_halt_all();
-
     uacpi_enter_sleep_state(UACPI_SLEEP_STATE_S5);
 
     for (;;) {

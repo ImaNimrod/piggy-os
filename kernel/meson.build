@@ -81,10 +81,11 @@ kernel_sources = files(
   'src/dev/block/block.c',
   'src/dev/block/virtio_blk.c',
 
+  'src/dev/char/tty/tty.c',
+
   'src/dev/char/console.c',
   'src/dev/char/fb.c',
   'src/dev/char/pseudo.c',
-  'src/dev/char/tty.c',
 
   'src/dev/net/e1000.c',
   'src/dev/net/loopback.c',
@@ -144,6 +145,7 @@ kernel_sources = files(
   'src/sys/syscalls/sys_getpid.c',
   'src/sys/syscalls/sys_getppid.c',
   'src/sys/syscalls/sys_getsockname.c',
+  'src/sys/syscalls/sys_getsockopt.c',
   'src/sys/syscalls/sys_gettid.c',
   'src/sys/syscalls/sys_ioctl.c',
   'src/sys/syscalls/sys_kill.c',
@@ -169,6 +171,7 @@ kernel_sources = files(
   'src/sys/syscalls/sys_setclock.c',
   'src/sys/syscalls/sys_sethostname.c',
   'src/sys/syscalls/sys_setpgid.c',
+  'src/sys/syscalls/sys_setsockopt.c',
   'src/sys/syscalls/sys_shutdown.c',
   'src/sys/syscalls/sys_sigaction.c',
   'src/sys/syscalls/sys_sigaltstack.c',

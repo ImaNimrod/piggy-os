@@ -34,10 +34,16 @@ struct virtio_net_device {
     struct virtio_device* vio_dev;
     struct netif* netif;
 
+    uint8_t rx_irq_vector;
+    uint8_t tx_irq_vector;
+
+    uintptr_t rx_buf_paddr;
     struct wait_queue rx_wq;
 
     struct thread** tx_queue_waiters;
     semaphore_t tx_semaphore;
+
+    atomic_bool shutting_down;
 };
 
 static void init_rx(struct virtio_net_device* device) {
@@ -47,11 +53,11 @@ static void init_rx(struct virtio_net_device* device) {
     struct virtio_queue* rx_queue = &vio_dev->queues[0];
 
     size_t rx_buf_size = sizeof(struct virtio_net_header) + device->netif->mtu;
-    uintptr_t packet_buffer = pmm_alloc(DIV_CEIL(rx_buf_size * rx_queue->size, PAGE_SIZE_4KB));
+    device->rx_buf_paddr = pmm_alloc(DIV_CEIL(rx_buf_size * rx_queue->size, PAGE_SIZE_4KB));
 
     for (uint16_t i = 0; i < rx_queue->size; i++) {
         volatile struct virtio_queue_descriptor* descriptor = &rx_queue->descriptors[i];
-        descriptor->address = packet_buffer + (i * rx_buf_size);
+        descriptor->address = device->rx_buf_paddr + (i * rx_buf_size);
         descriptor->length = rx_buf_size;
         descriptor->flags = VIRTQ_DESC_F_WRITE;
         virtio_queue_insert(rx_queue, i);
@@ -84,6 +90,10 @@ static void virtio_net_rx_thread(struct virtio_net_device* device) {
     for (;;) {
         wait_queue_wait(&device->rx_wq, false);
 
+        if (atomic_load_explicit(&device->shutting_down, memory_order_relaxed)) {
+            break;
+        }
+
         spinlock_acquire(&rx_queue->lock);
 
         while (rx_queue->last_used != rx_queue->used->index) {
@@ -104,6 +114,9 @@ static void virtio_net_rx_thread(struct virtio_net_device* device) {
 
         spinlock_release(&rx_queue->lock);
     }
+
+    device->netif->rx_thread = NULL;
+    scheduler_thread_exit();
 }
 
 static void virtio_net_tx_irq_handler(struct registers* r, void* arg) {
@@ -200,17 +213,19 @@ void virtio_net_init(struct virtio_device* vio_dev) {
     if (unlikely(!device)) {
         kpanic(NULL, false, "failed to allocate memory for VirtIO network device");
     }
+
     device->vio_dev = vio_dev;
+    vio_dev->private = device;
 
     struct netif* netif = kmalloc(sizeof(struct netif));
     if (unlikely(!netif)) {
         kpanic(NULL, false, "failed to allocate memory for VirtIO network interface");
     }
     netif->type = NETIF_TYPE_ETH;
-    atomic_init(&netif->flags, IFF_BROADCAST | IFF_MULTICAST | IFF_UP | IFF_RUNNING);
+    netif->flags = IFF_BROADCAST | IFF_MULTICAST | IFF_UP | IFF_RUNNING;
     netif->mtu = 1500;
     netif->device = device;
-    atomic_init(&netif->ip_id_counter, 0);
+    netif->ip_id_counter = 0;
 
     netif->alloc_packet = virtio_net_alloc_packet;
     netif->free_packet = virtio_net_free_packet;
@@ -244,7 +259,10 @@ void virtio_net_init(struct virtio_device* vio_dev) {
     }
 
     isr_register_handler(rx_vector, virtio_net_rx_irq_handler, device);
+    device->rx_irq_vector = rx_vector;
+
     isr_register_handler(tx_vector, virtio_net_tx_irq_handler, device);
+    device->tx_irq_vector = tx_vector;
 
     init_rx(device);
     init_tx(device);
@@ -261,4 +279,43 @@ void virtio_net_init(struct virtio_device* vio_dev) {
     virtio_queue_notify(&vio_dev->queues[0]);
 
     klog("[virtio_net] initialized VirtIO network device (mac: " MAC_ADDRESS_FORMAT ")\n", MAC_ADDRESS_PRINT(netif->mac));
+}
+
+void virtio_net_shutdown(struct virtio_device* vio_dev) {
+    struct virtio_net_device* device = vio_dev->private;
+
+    klog("[virtio_net] shutting down VirtIO network device\n");
+
+    atomic_store_explicit(&device->shutting_down, true, memory_order_relaxed);
+    netif_unregister(device->netif);
+
+    // Wake all pending waiters and wait for RX thread to exit
+    wait_queue_wake_all(&device->rx_wq);
+
+    while (device->netif->rx_thread) {
+        pause();
+    }
+
+    // TODO: final TX waiters sync and cleanup
+
+    // Then, reset the device
+    mmio_write8(&vio_dev->common_config->status, 0);
+    while (mmio_read8(&vio_dev->common_config->status) != 0) {
+        pause();
+    }
+
+    isr_unregister_handler(device->rx_irq_vector);
+    isr_unregister_handler(device->tx_irq_vector);
+
+    virtio_queue_shutdown(vio_dev, 0);
+    virtio_queue_shutdown(vio_dev, 1);
+
+    // Free all memory
+    struct virtio_queue* rx_queue = &vio_dev->queues[0];
+    size_t rx_buf_size = sizeof(struct virtio_net_header) + device->netif->mtu;
+
+    pmm_free(device->rx_buf_paddr, DIV_CEIL(rx_buf_size * rx_queue->size, PAGE_SIZE_4KB));
+
+    kfree(device->tx_queue_waiters);
+    kfree(device);
 }

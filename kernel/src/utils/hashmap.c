@@ -26,6 +26,7 @@ static struct hashmap_entry* get_entry(hashmap_t* hm, const void* key, size_t ke
         if (entry->key_size == key_size && entry->hash == hash && (memcmp(entry->key, key, key_size) == 0)) {
             break;
         }
+
         entry = entry->next;
     }
 

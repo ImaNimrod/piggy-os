@@ -156,7 +156,7 @@ uintptr_t __stack_chk_guard = 0x67ab1cf19aef1049;
         }
     }
 
-    serial_init(COM1_PORT);
+    klog_init();
 
     pmm_init();
     slab_init();

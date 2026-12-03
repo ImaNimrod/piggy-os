@@ -11,6 +11,8 @@
 
 #define ARPHRD_ETHER 1
 
+// TODO: fix socket refcounting, they arent always freed for some reason????
+
 struct ifconf {
     int ifc_len;
     struct ifreq* ifc_req;
@@ -425,6 +427,10 @@ int socket_create(int family, int type, int protocol, struct vfs_node** ret) {
     node->stat.st_blksize = PAGE_SIZE_4KB;
     node->stat.st_blocks = 0;
     node->stat.st_atim = node->stat.st_mtim = node->stat.st_ctim = time_realtime;
+
+    node->socket_type = type;
+
+    mutex_init(&node->mutex);
 
     *ret = (struct vfs_node*) node;
     return 0;

@@ -22,6 +22,8 @@
 #define PCI_COMMAND_FLAG_BUSMASTER      (1 << 2)
 #define PCI_COMMAND_FLAG_INTX_DISABLE   (1 << 10)
 
+struct pci_driver;
+
 struct pci_device {
     uint16_t segment;
     uint8_t bus;
@@ -45,6 +47,9 @@ struct pci_device {
     uint16_t msix_irq_count;
 
     bool is_pcie;
+
+    struct pci_driver* driver;
+    void* private;
 };
 
 struct pci_bar {
@@ -80,12 +85,14 @@ struct pci_driver {
     } match_data;
 
     void (*init)(struct pci_device*);
+    void (*shutdown)(struct pci_device*);
 };
 
 uint32_t pci_read(struct pci_device* dev, uint16_t offset, uint8_t access_size);
 void pci_write(struct pci_device* dev, uint16_t offset, uint32_t value, uint8_t access_size);
 uint32_t pci_raw_read(uint16_t segment, uint8_t bus, uint8_t slot, uint8_t function, uint16_t offset, uint8_t access_size);
 void pci_raw_write(uint16_t segment, uint8_t bus, uint8_t slot, uint8_t function, uint16_t offset, uint32_t value, uint8_t access_size);
+
 bool pci_get_bar(struct pci_device* dev, uint8_t index, struct pci_bar* bar);
 bool pci_map_bar(struct pci_bar* bar);
 bool pci_setup_msi(struct pci_device* dev, uint8_t vector);
@@ -96,6 +103,8 @@ bool pci_set_msix_mask(struct pci_device* dev, uint16_t index, bool mask);
 uint8_t pci_read_irq_line(struct pci_device* dev);
 uint16_t pci_read_subsystem_id(struct pci_device* dev);
 void pci_set_command_flags(struct pci_device* dev, uint16_t flags, bool set);
+
 void pci_init(void);
+void pci_shutdown(void);
 
 #endif /* _KERNEL_DEV_PCI_H */

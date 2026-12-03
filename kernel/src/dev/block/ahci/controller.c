@@ -49,7 +49,7 @@ static void ahci_irq_handler(struct registers* r, void* arg) {
         int i = __builtin_ctz(is);
         is &= ~(1 << i);
 
-        struct ahci_device* device = *vector_get(controller->devices, i);
+        struct ahci_device* device = controller->devices[i];
         if (likely(device != NULL)) {
             ahci_device_irq_handler(device);
         }
@@ -90,9 +90,11 @@ static void ahci_init(struct pci_device* pci_dev) {
 
             timeout = 300;
             while (timeout != 0) {
-                if (!(mmio_read32(&hba_registers->bohc) & (BOHC_BOS & BOHC_BB)) && mmio_read32(&hba_registers->bohc) & BOHC_OOS) {
+                uint32_t bohc = mmio_read32(&hba_registers->bohc);
+                if (!(bohc & (BOHC_BOS | BOHC_BB)) && (bohc & BOHC_OOS)) {
                     break;
                 }
+
                 timer_wait_ns(MS_TO_NS(1));
                 timeout--;
             }
@@ -125,15 +127,12 @@ static void ahci_init(struct pci_device* pci_dev) {
     mmio_write32(&hba_registers->ghc, mmio_read32(&hba_registers->ghc) | GHC_AE);
     mmio_write32(&hba_registers->ghc, mmio_read32(&hba_registers->ghc) & ~GHC_IE);
 
-    struct ahci_controller* controller = kmalloc(sizeof(struct ahci_controller));
-    if (unlikely(controller == NULL)) {
+    struct ahci_controller* controller = kmallocz(sizeof(struct ahci_controller));
+    if (unlikely(!controller)) {
         kpanic(NULL, false, "failed to allocate memory for AHCI controller");
     }
     controller->hba_registers = hba_registers;
-    controller->devices = vector_create(sizeof(struct ahci_device*));
-    if (unlikely(controller->devices == NULL)) {
-        kpanic(NULL, false, "failed to create device vector for AHCI controller");
-    }
+
     controller->port_count = (mmio_read32(&hba_registers->cap) & 0x1f) + 1;
     controller->slot_count = ((mmio_read32(&hba_registers->cap) >> 8) & 0x1f) + 1;
 
@@ -142,6 +141,8 @@ static void ahci_init(struct pci_device* pci_dev) {
         kpanic(NULL, false, "failed to allocate IRQ vector for AHCI controller");
     }
     isr_register_handler(vector, ahci_irq_handler, controller);
+
+    controller->irq_vector = vector;
 
     if (!pci_setup_msi(pci_dev, vector)) {
         klog("[ahci] failed to setup PCI interrupts for AHCI controller\n");
@@ -159,20 +160,22 @@ static void ahci_init(struct pci_device* pci_dev) {
     pci_set_msi_mask(pci_dev, false);
 
     enumerate_ports(controller);
-    if (vector_size(controller->devices) == 0) {
-        goto error;
-    }
-
     return;
 
 error:
     isr_unregister_handler(vector);
-    vector_destroy(controller->devices);
     kfree(controller);
+}
+
+static void ahci_shutdown(struct pci_device* pci_dev) {
+    klog("[ahci] shutting down AHCI controller [%04x:%04x]\n", pci_dev->vendor_id, pci_dev->device_id);
+
+    // TODO: ahci_shutdown
 }
 
 struct pci_driver ahci_driver = {
     .init = ahci_init,
+    .shutdown = ahci_shutdown,
     .name = "ahci",
     .match_condition = PCI_DRIVER_MATCH_ADDRESS,
     .match_data = {

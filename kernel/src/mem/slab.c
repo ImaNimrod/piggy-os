@@ -17,6 +17,7 @@ struct slab {
     size_t available_objects;
     size_t total_objects;
 
+    uint32_t next_free_word;
     uint64_t bitmap[OBJECTS_PER_SLAB / 64];
     void* buffer;
 
@@ -52,9 +53,7 @@ static struct slab* alloc_slab(struct slab_cache* cache) {
     new_slab->available_objects = OBJECTS_PER_SLAB;
     new_slab->total_objects = OBJECTS_PER_SLAB;
 
-    memset(new_slab->bitmap, 0, sizeof(new_slab->bitmap));
-
-    new_slab->buffer = (void*) (ALIGN_UP((uintptr_t) new_slab + sizeof(struct slab) + OBJECTS_PER_SLAB - HIGH_VMA, 8) + HIGH_VMA);
+    new_slab->buffer = (void*) ALIGN_UP((uintptr_t)new_slab + sizeof(struct slab), 8);
     new_slab->cache = cache;
 
     if (cache->empty_slabs) {
@@ -113,10 +112,8 @@ static bool slab_free_object(struct slab* slab, void* object) {
         if ((uintptr_t)object >= start && (uintptr_t)object < end) {
             size_t index = ((uintptr_t) object - start) / slab->cache->object_size;
 
-            size_t word = index / 64;
-            size_t bit = index % 64;
-
-            uint64_t mask = 1ULL << bit;
+            size_t word = index >> 6;
+            uint64_t mask = 1ULL << (index & 63);
 
             if (slab->bitmap[word] & mask) {
                 size_t old_available = slab->available_objects;
@@ -200,20 +197,22 @@ void* slab_cache_alloc(struct slab_cache* cache) {
 
     void* object = NULL;
 
-    for (size_t i = 0; i < SIZEOF_ARRAY(slab->bitmap); i++) {
-        uint64_t free_bits = ~slab->bitmap[i];
+    for (size_t n = 0; n < SIZEOF_ARRAY(slab->bitmap); n++) {
+        size_t i = (slab->next_free_word + n) & 3;
 
+        uint64_t free_bits = ~slab->bitmap[i];
         if (free_bits == 0) {
             continue;
         }
 
         size_t bit = __builtin_ctzll(free_bits);
-        size_t index = (i * 64) + bit;
 
-        slab->bitmap[i] |= (1ULL << bit);
+        slab->bitmap[i] |= 1ULL << bit;
         slab->available_objects--;
 
-        object = (void*) ((uintptr_t) slab->buffer + index * cache->object_size);
+        slab->next_free_word = i;
+
+        object = (void*)((uintptr_t)slab->buffer + (i * 64 + bit) * slab->cache->object_size);
         break;
     }
 

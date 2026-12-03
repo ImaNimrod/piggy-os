@@ -51,6 +51,12 @@ void netif_register(struct netif* netif) {
     spinlock_release(&netif_list_lock);
 }
 
+void netif_unregister(struct netif* netif) {
+    spinlock_acquire(&netif_list_lock);
+    SLIST_REMOVE(netif_list, netif, next);
+    spinlock_release(&netif_list_lock);
+}
+
 void net_init(void) {
     spinlock_init(&hostname_lock);
     spinlock_init(&netif_list_lock);

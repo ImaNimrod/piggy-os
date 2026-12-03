@@ -65,6 +65,8 @@ extern void sys_recv(struct registers* r);
 extern void sys_send(struct registers* r);
 extern void sys_getsockname(struct registers* r);
 extern void sys_getpeername(struct registers* r);
+extern void sys_getsockopt(struct registers* r);
+extern void sys_setsockopt(struct registers* r);
 extern void sys_shutdown(struct registers* r);
 extern void sys_sethostname(struct registers* r);
 extern void sys_sysinfo(struct registers* r);
@@ -136,6 +138,8 @@ static syscall_handler_t syscall_table[] = {
     [SYS_SEND]          = sys_send,
     [SYS_GETSOCKNAME]   = sys_getsockname,
     [SYS_GETPEERNAME]   = sys_getpeername,
+    [SYS_GETSOCKOPT]    = sys_getsockopt,
+    [SYS_SETSOCKOPT]    = sys_setsockopt,
     [SYS_SHUTDOWN]      = sys_shutdown,
     [SYS_SETHOSTNAME]   = sys_sethostname,
     [SYS_SYSINFO]       = sys_sysinfo,

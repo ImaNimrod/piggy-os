@@ -34,8 +34,6 @@ static void timer_irq_handler(struct registers* r, void* arg) {
     (void) r;
     (void) arg;
 
-    //klog("timer irq\n");
-
     for (;;) {
         uint64_t now = timer_ns_since_boot();
         timespec_add_ns(&time_realtime, now - last_ns);
@@ -52,7 +50,6 @@ static void timer_irq_handler(struct registers* r, void* arg) {
         if (event->expiration_ns > now) {
             uint64_t delta = event->expiration_ns - now;
             lapic_timer_oneshot(TIMER_IRQ_VECTOR, delta);
-            //klog("timer: arm head=%p expiration=%llu now=%llu delta=%llu\n", event, event->expiration_ns, now, delta);
             spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
             return;
         }
@@ -64,7 +61,6 @@ static void timer_irq_handler(struct registers* r, void* arg) {
 
         spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
 
-        //klog("timer: event expired, enqueueing DPC %p\n", &event->dpc);
         event->handler(event->arg);
 
         if (event->repeat_ns) {
@@ -72,7 +68,6 @@ static void timer_irq_handler(struct registers* r, void* arg) {
 
             int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
 
-            //klog("timer: repeat event=%p next_expiration=%llu head=%p\n", event, event->expiration_ns, this_cpu()->timer_event_list);
             atomic_store_explicit(&event->state, TIMER_STATE_PENDING, memory_order_release);
             insert_timer(event);
 

@@ -122,16 +122,22 @@ struct e1000_device {
     uintptr_t mmio_base;
     bool has_eeprom;
 
+    uint8_t irq_vector;
+
     volatile struct rx_descriptor* rx_descs;
+    uintptr_t rx_buf_paddr;
     uint16_t rx_tail;
     struct wait_queue rx_wq;
 
     volatile struct tx_descriptor* tx_descs;
+    uintptr_t tx_buf_paddr;
     uint16_t tx_tail;
     uint16_t tx_clean;
     struct thread** tx_queue_waiters;
     spinlock_t tx_lock;
     semaphore_t tx_semaphore;
+
+    atomic_bool shutting_down;
 };
 
 static inline uint32_t e1000_read(struct e1000_device* device, uint16_t reg) {
@@ -189,10 +195,10 @@ static void init_rx(struct e1000_device* device) {
     e1000_write(device, E1000_REG_RXDESCHEAD, 0);
     e1000_write(device, E1000_REG_RXDESCTAIL, NUM_RX_DESCRIPTORS - 1);
 
-    uintptr_t rx_buffers = pmm_alloc_zero(DIV_CEIL(NUM_RX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
+    device->rx_buf_paddr = pmm_alloc_zero(DIV_CEIL(NUM_RX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
     for (size_t i = 0; i < NUM_RX_DESCRIPTORS; i++) {
         volatile struct rx_descriptor* desc = &device->rx_descs[i];
-        desc->address = rx_buffers + (i * BUFFER_SIZE);
+        desc->address = device->rx_buf_paddr + (i * BUFFER_SIZE);
         desc->status = 0;
     }
 
@@ -218,10 +224,10 @@ static void init_tx(struct e1000_device* device) {
     e1000_write(device, E1000_REG_TXDESCHEAD, 0);
     e1000_write(device, E1000_REG_TXDESCTAIL, 0);
 
-    uintptr_t tx_buffers = pmm_alloc_zero(DIV_CEIL(NUM_TX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
+    device->tx_buf_paddr = pmm_alloc_zero(DIV_CEIL(NUM_TX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
     for (size_t i = 0; i < NUM_TX_DESCRIPTORS; i++) {
         volatile struct tx_descriptor* desc = &device->tx_descs[i];
-        desc->address = tx_buffers + (i * BUFFER_SIZE);
+        desc->address = device->tx_buf_paddr + (i * BUFFER_SIZE);
         desc->status = 0;
         desc->cmd = DESC_STATUS_DD;
     }
@@ -290,7 +296,7 @@ static void read_mac_address(struct e1000_device* device) {
 
 static void reset(struct e1000_device* device) {
     e1000_write(device, E1000_REG_IMC, 0xffffffff);
-    e1000_read(device, E1000_REG_ICR);
+    (void) e1000_read(device, E1000_REG_ICR);
 
     e1000_write(device, E1000_REG_RCTL, 0);
     e1000_write(device, E1000_REG_TCTL, TCTL_PSP);
@@ -307,7 +313,7 @@ static void reset(struct e1000_device* device) {
     }
 
     e1000_write(device, E1000_REG_IMC, 0xffffffff);
-    e1000_read(device, E1000_REG_ICR);
+    (void) e1000_read(device, E1000_REG_ICR);
 
     e1000_flush(device);
 }
@@ -367,9 +373,13 @@ static void e1000_irq_handler(struct registers* r, void* arg) {
     }
 }
 
-static void e1000_rx_thread(struct e1000_device* device) {
+[[noreturn]] static void e1000_rx_thread(struct e1000_device* device) {
     for (;;) {
         wait_queue_wait(&device->rx_wq, false);
+
+        if (atomic_load_explicit(&device->shutting_down, memory_order_relaxed)) {
+            break;
+        }
 
         for (;;) {
             uint32_t next = (device->rx_tail + 1) % NUM_RX_DESCRIPTORS;
@@ -390,6 +400,9 @@ static void e1000_rx_thread(struct e1000_device* device) {
             e1000_write(device, E1000_REG_RXDESCTAIL, next);
         }
     }
+
+    device->netif->rx_thread = NULL;
+    scheduler_thread_exit();
 }
 
 static bool e1000_alloc_packet(struct netif* netif, struct packet* packet, size_t size) {
@@ -468,6 +481,8 @@ static void e1000_init(struct pci_device* pci_dev) {
         kpanic(NULL, false, "failed to allocate memory for E1000 device");
     }
 
+    pci_dev->private = device;
+
     device->mmio_base = bar0.addr + HIGH_VMA;
 
     struct netif* netif = kmalloc(sizeof(struct netif));
@@ -475,10 +490,10 @@ static void e1000_init(struct pci_device* pci_dev) {
         kpanic(NULL, false, "failed to allocate memory for E1000 network interface");
     }
     netif->type = NETIF_TYPE_ETH;
-    atomic_init(&netif->flags, IFF_BROADCAST | IFF_MULTICAST);
+    netif->flags = IFF_BROADCAST | IFF_MULTICAST;
     netif->mtu = 1500;
     netif->device = device;
-    atomic_init(&netif->ip_id_counter, 0);
+    netif->ip_id_counter = 0;
 
     netif->alloc_packet = e1000_alloc_packet;
     netif->free_packet = e1000_free_packet;
@@ -516,6 +531,7 @@ static void e1000_init(struct pci_device* pci_dev) {
     }
 
     isr_register_handler(vector, e1000_irq_handler, device);
+    device->irq_vector = vector;
 
     // Start link and enable automatic link speed detection
     e1000_write(device, E1000_REG_CTRL, e1000_read(device, E1000_REG_CTRL) | CTRL_SLU | CTRL_ASDE);
@@ -537,7 +553,7 @@ static void e1000_init(struct pci_device* pci_dev) {
 
     // Renable desired interrupts
     e1000_write(device, E1000_REG_IMS, INT_TXDW | INT_TXQE | INT_LSC | INT_RXDMT0 | INT_RXO | INT_RXT0);
-    e1000_read(device, E1000_REG_ICR);
+    (void) e1000_read(device, E1000_REG_ICR);
 
     e1000_flush(device);
 
@@ -560,6 +576,54 @@ static void e1000_init(struct pci_device* pci_dev) {
     }
 }
 
+static void e1000_shutdown(struct pci_device* pci_dev) {
+    struct e1000_device* device = pci_dev->private;
+
+    klog("[e1000] shutting down E1000 device [%04x:%04x]\n", pci_dev->vendor_id, pci_dev->device_id);
+
+    atomic_store_explicit(&device->shutting_down, true, memory_order_relaxed);
+    netif_unregister(device->netif);
+
+    // Wake all pending waiters and wait for RX thread to exit
+    wait_queue_wake_all(&device->rx_wq);
+
+    while (device->netif->rx_thread) {
+        pause();
+    }
+
+    // TODO: final TX waiters sync and cleanup
+
+    // Mask interrupts
+    if (pci_dev->msi_supported) {
+        pci_set_msi_mask(pci_dev, true);
+    } else {
+        ioapic_set_irq_mask(pci_read_irq_line(pci_dev), true);
+    }
+
+    e1000_write(device, E1000_REG_IMC, 0xffffffff);
+
+    // Disable RX and TX
+    e1000_write(device, E1000_REG_RCTL, e1000_read(device, E1000_REG_RCTL) & ~RCTL_EN);
+    e1000_write(device, E1000_REG_TCTL, e1000_read(device, E1000_REG_TCTL) & ~TCTL_EN);
+
+    e1000_flush(device);
+    (void) e1000_read(device, E1000_REG_ICR);
+
+    pci_set_command_flags(pci_dev, PCI_COMMAND_FLAG_BUSMASTER, false);
+
+    isr_unregister_handler(device->irq_vector);
+
+    // Free all memory
+    pmm_free((uintptr_t) device->rx_descs - HIGH_VMA, DIV_CEIL(NUM_RX_DESCRIPTORS * sizeof(struct rx_descriptor), PAGE_SIZE_4KB));
+    pmm_free(device->rx_buf_paddr, DIV_CEIL(NUM_RX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
+
+    pmm_free((uintptr_t) device->tx_descs - HIGH_VMA, DIV_CEIL(NUM_TX_DESCRIPTORS * sizeof(struct tx_descriptor), PAGE_SIZE_4KB));
+    pmm_free(device->tx_buf_paddr, DIV_CEIL(NUM_TX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
+
+    kfree(device->tx_queue_waiters);
+    kfree(device);
+}
+
 static uint16_t e1000_device_ids[] = {
     0x1004, 0x100c, 0x100e, 0x100f,
     0x1010, 0x1011, 0x1012, 0x1013, 0x1015, 0x1016, 0x1017, 0x1018, 0x1019, 0x101a, 0x101d,
@@ -571,6 +635,7 @@ static uint16_t e1000_device_ids[] = {
 
 struct pci_driver e1000_driver = {
     .init = e1000_init,
+    .shutdown = e1000_shutdown,
     .name = "e1000",
     .match_condition = PCI_DRIVER_MATCH_VENDOR_AND_DEVICE_ID,
     .match_data = {

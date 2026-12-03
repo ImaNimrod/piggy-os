@@ -229,7 +229,7 @@ static void detect_partitions(struct block_device* device, const char* device_na
                 continue;
             }
 
-            snprintf(name, BDEV_NAME_MAX_LEN - 1, "%sp%u", device_name, partition_number);
+            snprintf(name, BDEV_NAME_MAX_LEN - 1, "%sp%zu", device_name, partition_number);
 
             struct block_device block_device = {
                 .cmd_handler = device->cmd_handler,
@@ -255,7 +255,7 @@ static void detect_partitions(struct block_device* device, const char* device_na
                 continue;
             }
 
-            snprintf(name, BDEV_NAME_MAX_LEN - 1, "%sp%u", device_name, partition_number);
+            snprintf(name, BDEV_NAME_MAX_LEN - 1, "%sp%zu", device_name, partition_number);
 
             struct block_device block_device = {
                 .cmd_handler = device->cmd_handler,

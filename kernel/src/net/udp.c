@@ -197,6 +197,12 @@ static int udp_connect(struct socket_node* node, const struct sockaddr* addr, so
     mutex_acquire(&socket->mutex);
 
     const struct sockaddr_in* in = (const struct sockaddr_in*) addr;
+
+    if (ntohl(in->sin_addr.s_addr) == BROADCAST_IPV4 && (!socket->broadcast || !socket->bound_netif)) {
+        mutex_release(&socket->mutex);
+        return -EACCES;
+    }
+
     socket->remote_addr = ntohl(in->sin_addr.s_addr);
     socket->remote_port = ntohs(in->sin_port);
     socket->connected = true;
@@ -211,6 +217,11 @@ static ssize_t udp_recv(struct socket_node* node, void* buf, size_t count, struc
     mutex_acquire(&socket->mutex);
 
     while (!socket->rx_head) {
+        if (socket->shutdown & SHUT_RD) {
+            mutex_release(&socket->mutex);
+            return 0;
+        }
+
         int ret = wait_queue_wait_mutex(&socket->rx_wq, &socket->mutex, true);
         if (ret < 0) {
             mutex_release(&socket->mutex);
@@ -314,6 +325,11 @@ static ssize_t udp_send(struct socket_node* node, const void* buf, size_t count,
         destination_port = ntohs(in->sin_port);
     }
 
+    if (destination_addr == BROADCAST_IPV4 && (!socket->broadcast || !socket->bound_netif)) {
+        mutex_release(&socket->mutex);
+        return -EACCES;
+    }
+
     if (!socket->bound) {
         if ((ret = alloc_port(socket, &socket->local_port)) < 0) {
             mutex_release(&socket->mutex);
@@ -411,10 +427,13 @@ static int udp_shutdown(struct socket_node* node, int how) {
     }
 
     mutex_acquire(&node->mutex);
-
     node->shutdown |= how;
-
     mutex_release(&node->mutex);
+
+    if (how & SHUT_RD) {
+        wait_queue_wake_all(&((struct udp_socket*) node)->rx_wq);
+    }
+
     return 0;
 }
 
@@ -551,8 +570,6 @@ int udp_socket_create(struct socket_node** ret) {
     socket->sockops = &udp_sockops;
 
     wait_queue_init(&socket->rx_wq);
-
-    mutex_init(&socket->mutex);
 
     *ret = (struct socket_node*) socket;
     return 0;

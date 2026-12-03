@@ -283,8 +283,6 @@ static void save_thread(struct thread* thread, const struct registers* r) {
         wrmsr(MSR_IA32_KERNEL_GS_BASE, thread->gs_base);
     }
 
-    // klog("switching to thread (%d, %d) on cpu %zu\n", thread->process->pid, thread->tid, this_cpu()->cpu_number);
-
     this_cpu()->tss.rsp0 = thread->kernel_stack;
     context_switch(&thread->registers);
 }

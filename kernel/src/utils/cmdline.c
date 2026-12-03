@@ -29,7 +29,6 @@ char* cmdline_get(const char* key) {
         }
 
         size_t len = p - start;
-
         if (len > key_len && start[key_len] == '=' && memcmp(start, key, key_len) == 0) {
             return (char*) &start[key_len + 1];
         }

@@ -117,15 +117,32 @@ static void start_command_engine(struct ahci_device* device) {
     mmio_write32(&hba_port->cmd, mmio_read32(&hba_port->cmd) | HBA_PxCMD_ST);
 }
 
-static void stop_command_engine(struct ahci_device* device) {
-    volatile struct hba_port* hba_port = device->hba_port;
+static bool stop_command_engine(struct ahci_device* device) {
+    volatile struct hba_port* port = device->hba_port;
 
-    mmio_write32(&hba_port->cmd, mmio_read32(&hba_port->cmd) & ~HBA_PxCMD_ST);
-    while (mmio_read32(&hba_port->cmd) & HBA_PxCMD_CR) {
-        pause();
+    mmio_write32(&port->cmd, mmio_read32(&port->cmd) & ~HBA_PxCMD_ST);
+
+    int timeout = 1000;
+    while (mmio_read32(&port->cmd) & HBA_PxCMD_CR) {
+        if (--timeout == 0) {
+            return false;
+        }
+
+        timer_wait_ns(MS_TO_NS(1));
     }
 
-    mmio_write32(&hba_port->cmd, mmio_read32(&hba_port->cmd) & ~HBA_PxCMD_FRE);
+    mmio_write32(&port->cmd, mmio_read32(&port->cmd) & ~HBA_PxCMD_FRE);
+
+    timeout = 1000;
+    while (mmio_read32(&port->cmd) & HBA_PxCMD_FR) {
+        if (--timeout == 0) {
+            return false;
+        }
+
+        timer_wait_ns(MS_TO_NS(1));
+    }
+
+    return true;
 }
 
 static ssize_t ahci_device_cmd_handler(struct block_device* block_device, block_cmd_t cmd, uint64_t lba, size_t block_count, uintptr_t paddr) {
@@ -329,7 +346,7 @@ void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_numbe
     }
 
     struct ahci_device* device = kmalloc(sizeof(struct ahci_device));
-    if (unlikely(device == NULL)) {
+    if (unlikely(!device)) {
         kpanic(NULL, false, "failed to allocate memory for AHCI device");
     }
     device->controller = controller;
@@ -342,7 +359,7 @@ void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_numbe
     device->command_table_paddr = pmm_alloc_zero(DIV_CEIL(sizeof(struct hba_command_table) * controller->slot_count, PAGE_SIZE_4KB));
 
     device->queue_waiters = kmalloc(sizeof(struct ahci_queued_command) * controller->slot_count);
-    if (unlikely(device->queue_waiters == NULL)) {
+    if (unlikely(!device->queue_waiters)) {
         kpanic(NULL, false, "failed to allocate memory for AHCI device blocked threads");
     }
 
@@ -396,17 +413,17 @@ void ahci_device_try_init(struct ahci_controller* controller, uint8_t port_numbe
         kpanic(NULL, false, "AHCI device disk size overflow");
     }
 
+    controller->devices[device->port_number] = device;
+
     // Renable interrupts for the port
     mmio_write32(&hba_port->is, mmio_read32(&hba_port->is));
     mmio_write32(&hba_port->ie, HBA_PxIE_DHRE | HBA_PxIE_PSE | HBA_PxIE_DSE | HBA_PxIE_SDBE | HBA_PxIE_DPE | HBA_PxIE_ERROR_MASK);
-
-    vector_push(controller->devices, &device);
 
     klog("[ahci] found %s device on port #%u (size: %zuGB, block size: %zuB)\n",
             ata_device_type_str(type), port_number, total_size / 1000000000, sector_size);
 
     char name[10];
-    snprintf(name, sizeof(name) - 1, "ahci%zu", ahci_device_minor);
+    snprintf(name, sizeof(name) - 1, "ahci%u", ahci_device_minor);
 
     struct block_device block_device = {
         .cmd_handler = ahci_device_cmd_handler,

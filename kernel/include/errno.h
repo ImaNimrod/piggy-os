@@ -25,6 +25,7 @@
 #define ENOENT          2
 #define ENOEXEC         8
 #define ENOMEM          12
+#define ENOPROTOOPT     92
 #define ENOSPC          28
 #define ENOSYS          38
 #define ENOTCONN        107

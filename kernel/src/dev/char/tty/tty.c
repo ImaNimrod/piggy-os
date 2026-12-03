@@ -356,7 +356,7 @@ void tty_add_char(char c) {
     if (termios.c_lflag & ISIG) {
         if (c == termios.c_cc[VINTR]) {
             struct process_group* group = process_group_find(foreground_pgid);
-            if (group != NULL) {
+            if (group) {
                 signal_send_process_group(group, SIGINT);
                 process_group_unref(group);
             }
@@ -366,7 +366,7 @@ void tty_add_char(char c) {
 
         if (c == termios.c_cc[VQUIT]) {
             struct process_group* group = process_group_find(foreground_pgid);
-            if (group != NULL) {
+            if (group) {
                 signal_send_process_group(group, SIGQUIT);
                 process_group_unref(group);
             }
@@ -376,7 +376,7 @@ void tty_add_char(char c) {
 
         if (c == termios.c_cc[VSUSP]) {
             struct process_group* group = process_group_find(foreground_pgid);
-            if (group != NULL) {
+            if (group) {
                 signal_send_process_group(group, SIGTSTP);
                 process_group_unref(group);
             }

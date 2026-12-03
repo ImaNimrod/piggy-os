@@ -299,7 +299,7 @@ static void nvme_init(struct pci_device* pci_dev) {
     }
 
     struct nvme_controller* controller = kmalloc(sizeof(struct nvme_controller));
-    if (unlikely(controller == NULL)) {
+    if (unlikely(!controller)) {
         kpanic(NULL, false, "failed to allocate memory for NVMe controller");
     }
     controller->id = controller_id++;
@@ -418,8 +418,15 @@ error:
     kfree(controller);
 }
 
+static void nvme_shutdown(struct pci_device* pci_dev) {
+    klog("[nvme] shutting down NVMe controller [%04x:%04x]\n", pci_dev->vendor_id, pci_dev->device_id);
+
+    // TODO: nvme_shutdown
+}
+
 struct pci_driver nvme_driver = {
     .init = nvme_init,
+    .shutdown = nvme_shutdown,
     .name = "nvme",
     .match_condition = PCI_DRIVER_MATCH_ADDRESS,
     .match_data = {
