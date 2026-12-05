@@ -615,7 +615,7 @@ int main(void) {
     }
 
     setenv("HOME", "/home", 1);
-    setenv("PATH", "/usr/bin", 1);
+    setenv("PATH", _PATH_DEFPATH, 1);
     setenv("TERM", "linux", 1);
 
     printf("starting services...\n");

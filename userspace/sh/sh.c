@@ -14,6 +14,9 @@
 
 bool is_interactive;
 int last_status;
+int shell_argc;
+char** shell_argv;
+char* shell_name;
 pid_t shell_pgid;
 
 static FILE* input;
@@ -67,17 +70,17 @@ int main(int argc, char* argv[]) {
     }
 
     if (command) {
-        if (argv[optind]) {
-            setenv("0", argv[optind], 1);
-        } else {
-            setenv("0", "sh", 1);
-        }
-
-        for (int i = optind + 1; i < argc; i++) {
-            char name[32];
-            snprintf(name, sizeof(name), "%d", i - optind);
-            setenv(name, argv[i], 1);
-        }
+        shell_name = argv[optind] ? argv[optind] : "sh";
+        shell_argc = argc - optind - 1;
+        shell_argv = &argv[optind + 1];
+    } else if (optind < argc) {
+        shell_name = argv[optind];
+        shell_argc = argc - optind - 1;
+        shell_argv = argv + optind + 1;
+    } else {
+        shell_name = argv[0];
+        shell_argc = 0;
+        shell_argv = NULL;
     }
 
     pwd = getenv("PWD");

@@ -87,8 +87,8 @@ static int create_socket(const char* host, const char* port, bool broadcast, boo
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: nc [-bu] [-l] HOST PORT\n");
-    fprintf(stderr, "       nc [-bu] -l PORT\n");
+    fprintf(stderr, "usage: nc [-bu] [-l] HOST PORT\n"
+                    "       nc [-bu] -l PORT\n");
     exit(EXIT_FAILURE);
 }
 

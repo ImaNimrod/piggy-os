@@ -25,14 +25,14 @@ static inline time_t days(time_t time) {
     return time / (60ULL * 60ULL * 24ULL);
 }
 
-static void pretty_print_element(time_t time, const char* single, const char* multiple) {
+static void pretty_print_element(time_t time, const char* unit) {
     static const char* pretty_print_prefix = "";
 
     if (time == 0) {
         return;
     }
 
-    printf("%s%jd %s", pretty_print_prefix, (intmax_t) time, 2 <= time ? multiple : single);
+    printf("%s%jd %s%s", pretty_print_prefix, (intmax_t) time, unit, 2 <= time ? "s" : "");
     pretty_print_prefix = ", ";
 }
 
@@ -83,10 +83,10 @@ int main(int argc, char* argv[]) {
 
     if (print_pretty) {
         printf("up ");
-        pretty_print_element(days(uptime.tv_sec), "day", "days");
-        pretty_print_element(hours(uptime.tv_sec), "hour", "hours");
-        pretty_print_element(minutes(uptime.tv_sec), "min", "mins");
-        pretty_print_element(seconds(uptime.tv_sec), "sec", "secs");
+        pretty_print_element(days(uptime.tv_sec), "day");
+        pretty_print_element(hours(uptime.tv_sec), "hour");
+        pretty_print_element(minutes(uptime.tv_sec), "min");
+        pretty_print_element(seconds(uptime.tv_sec), "sec");
         putchar('\n');
     } else if (print_raw) {
         printf("%jd %jd.%09ld\n",

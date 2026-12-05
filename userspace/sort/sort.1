@@ -1,0 +1,65 @@
+.TH SORT "1" "December 2026" "PiggyOS" "User Commands"
+
+.SH NAME
+sort \- sort lines of text files
+
+.SH SYNOPSIS
+
+.B sort
+[\fI\,OPTION\/\fR]... [\fI\,FILE\/\fR]...
+
+.SH DESCRIPTION
+
+.PP
+Write sorted concatenation of all FILE(s) to standard output.
+
+.PP
+With no FILE, or when FILE is \-, read standard input.
+
+.SH OPTIONS
+
+.TP
+.B \-b
+Ignore leading blanks when finding sort keys in each line.
+
+.TP
+.B \-f
+Ignore case of characters (treat lower case as upper case).
+
+.TP
+.B \-k KEYDEF
+Sort via a key, where KEYDEF gives location.
+
+.TP
+.B \-n
+Compare according to string numerical value.
+
+.TP
+.B \-o FILE
+Write result to FILE instead of standard output.
+
+.TP
+.B \-r
+Reverse result of comparisons.
+
+.TP
+.B \-t SEPERATOR
+Use SEPERATOR instead of non-blank to blank transition.
+
+.TP
+.B \-u
+Output only the first of lines with equal keys.
+
+.TP
+.B \-z
+Line delimiter is NUL, not newline.
+
+.SH AUTHOR
+Written by nimrod.
+
+.SH BUGS
+Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
+
+.SH COPYRIGHT
+Copyright (c) 2026 nimrod
+License MIT: The MIT License <https://mit-license.org/>.

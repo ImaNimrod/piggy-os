@@ -203,7 +203,7 @@ int main(int argc, char* argv[]) {
         return do_shuf_args(argc, argv);
     }
 
-    char* filename;
+    const char* filename;
     FILE* fp;
 
     if (!argv[0] || strcmp(argv[0], "-") == 0) {

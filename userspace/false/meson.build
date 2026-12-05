@@ -1,11 +1,19 @@
-false_exe = executable(
+executable(
   'false',
   'false.c',
   install: true,
-  install_dir: get_option('bindir')
+  install_dir: get_option('bindir'),
 )
 
-install_data(
-  'false.1',
-  install_dir: get_option('mandir') / 'man1'
+custom_target(
+  'false.1.gz',
+  input: 'false.1',
+  output: 'false.1.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man1',
 )

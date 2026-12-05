@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <err.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,6 +25,7 @@ static int token_push(struct token** tokens, size_t* count, size_t* capacity, en
     if (text) {
         token->text = strdup(text);
         if (!token->text) {
+            (*count)--;
             return -1;
         }
     } else {
@@ -33,28 +35,102 @@ static int token_push(struct token** tokens, size_t* count, size_t* capacity, en
     return 0;
 }
 
-int tokenize(const char* line, struct token** out_tokens) {
+static int word_append(char** word, size_t* length, size_t* capacity, const char* text) {
+    size_t text_length = strlen(text);
+
+    if (*length + text_length + 1 > *capacity) {
+        size_t new_capacity = *capacity ? *capacity : 64;
+
+        while (*length + text_length + 1 > new_capacity) {
+            new_capacity *= 2;
+        }
+
+        char* new_word = realloc(*word, new_capacity);
+        if (!new_word) {
+            return -1;
+        }
+
+        *word = new_word;
+        *capacity = new_capacity;
+    }
+
+    memcpy(*word + *length, text, text_length);
+    *length += text_length;
+    (*word)[*length] = '\0';
+
+    return 0;
+}
+
+static int word_emit(struct token** tokens, size_t* count, size_t* capacity,
+                     char** word, size_t* length, size_t* word_capacity) {
+    if (!*word) {
+        *word = malloc(64);
+        if (!*word) {
+            return -1;
+        }
+
+        *word_capacity = 64;
+    }
+
+    (*word)[*length] = '\0';
+
+    if (token_push(tokens, count, capacity, TOKEN_WORD, *word) < 0) {
+        return -1;
+    }
+
+    *length = 0;
+    (*word)[0] = '\0';
+
+    return 0;
+}
+
+int tokenize(const char* line, struct token** out_tokens, int argc, char** argv) {
     struct token* tokens = NULL;
 
     size_t count = 0;
     size_t capacity = 0;
 
+    char* word = NULL;
+    size_t word_length = 0;
+    size_t word_capacity = 0;
+
+    bool word_started = false;
+    bool in_single_quote = false;
+    bool in_double_quote = false;
+
     const char* p = line;
 
     while (*p) {
-        while (*p && isspace((unsigned char)*p)) {
+        char c = *p;
+
+        if (!in_single_quote && !in_double_quote && isspace((unsigned char)c)) {
+            if (word_started) {
+                if (word_emit(&tokens, &count, &capacity, &word,
+                              &word_length, &word_capacity) < 0) {
+                    goto error;
+                }
+
+                word_started = false;
+            }
+
             p++;
+            continue;
         }
 
-        if (!*p) {
+        if (!in_single_quote && !in_double_quote && c == '#') {
             break;
         }
 
-        if (*p == '#') {
-            break;
-        }
+        if (!in_single_quote && !in_double_quote && c == '|') {
+            if (word_started) {
+                if (word_emit(&tokens, &count, &capacity, &word,
+                              &word_length, &word_capacity) < 0) {
+                    goto error;
+                }
 
-        if (*p == '|') {
+                word_started = false;
+            }
+
             if (token_push(&tokens, &count, &capacity, TOKEN_PIPE, NULL) < 0) {
                 goto error;
             }
@@ -63,92 +139,136 @@ int tokenize(const char* line, struct token** out_tokens) {
             continue;
         }
 
-        size_t word_capacity = 64;
-        size_t word_length = 0;
+        if (!in_double_quote && c == '\'') {
+            in_single_quote = !in_single_quote;
+            word_started = true;
+            p++;
+            continue;
+        }
 
-        char* word = malloc(word_capacity);
+        if (!in_single_quote && c == '"') {
+            in_double_quote = !in_double_quote;
+            word_started = true;
+            p++;
+            continue;
+        }
+
+        if (!in_single_quote && c == '\\') {
+            p++;
+
+            if (!*p) {
+                warnx("trailing backslash");
+                goto error;
+            }
+
+            if (!word) {
+                word = malloc(64);
+                if (!word) {
+                    goto error;
+                }
+
+                word_capacity = 64;
+                word[0] = '\0';
+            }
+
+            char escaped[2] = { *p++, '\0' };
+
+            if (word_append(&word, &word_length, &word_capacity, escaped) < 0) {
+                goto error;
+            }
+
+            word_started = true;
+            continue;
+        }
+
+        if (!in_single_quote && c == '$' && p[1] == '@') {
+            p += 2;
+
+            if (argc == 0) {
+                continue;
+            }
+
+            if (!word) {
+                word = malloc(64);
+                if (!word) {
+                    goto error;
+                }
+
+                word_capacity = 64;
+                word[0] = '\0';
+            }
+
+            if (word_append(&word, &word_length, &word_capacity, argv[0]) < 0) {
+                goto error;
+            }
+
+            word_started = true;
+
+            if (word_emit(&tokens, &count, &capacity, &word,
+                          &word_length, &word_capacity) < 0) {
+                goto error;
+            }
+
+            for (int i = 1; i < argc - 1; i++) {
+                if (token_push(&tokens, &count, &capacity,
+                               TOKEN_WORD, argv[i]) < 0) {
+                    goto error;
+                }
+            }
+
+            if (word_append(&word, &word_length, &word_capacity,
+                            argv[argc - 1]) < 0) {
+                goto error;
+            }
+
+            word_started = true;
+            continue;
+        }
+
         if (!word) {
+            word = malloc(64);
+            if (!word) {
+                goto error;
+            }
+
+            word_capacity = 64;
+            word[0] = '\0';
+        }
+
+        char literal[2] = { c, '\0' };
+
+        if (word_append(&word, &word_length, &word_capacity, literal) < 0) {
             goto error;
         }
 
-        bool in_single_quote = false;
-        bool in_double_quote = false;
-
-        while (*p) {
-            char c = *p;
-
-            if (!in_single_quote && !in_double_quote && (isspace((unsigned char)c) || c == '|' || c == '#')) {
-                break;
-            }
-
-            if (!in_double_quote && c == '\'') {
-                in_single_quote = !in_single_quote;
-                p++;
-                continue;
-            }
-
-            if (!in_single_quote && c == '"') {
-                in_double_quote = !in_double_quote;
-                p++;
-                continue;
-            }
-
-            if (!in_single_quote && c == '\\') {
-                p++;
-
-                if (!*p) {
-                    warnx("trailing backslash");
-                    free(word);
-                    goto error;
-                }
-
-                c = *p;
-                p++;
-            } else {
-                p++;
-            }
-
-            if (word_length + 1 >= word_capacity) {
-                word_capacity *= 2;
-
-                char* new_word = realloc(word, word_capacity);
-                if (!new_word) {
-                    free(word);
-                    goto error;
-                }
-
-                word = new_word;
-            }
-
-            word[word_length++] = c;
-        }
-
-        if (in_single_quote) {
-            warnx("unterminated single quote");
-            free(word);
-            goto error;
-        }
-
-        if (in_double_quote) {
-            warnx("unterminated double quote");
-            free(word);
-            goto error;
-        }
-
-        word[word_length] = '\0';
-
-        if (token_push(&tokens, &count, &capacity, TOKEN_WORD, word) < 0) {
-            free(word);
-            goto error;
-        }
-
-        free(word);
+        word_started = true;
+        p++;
     }
+
+    if (in_single_quote) {
+        warnx("unterminated single quote");
+        goto error;
+    }
+
+    if (in_double_quote) {
+        warnx("unterminated double quote");
+        goto error;
+    }
+
+    if (word_started) {
+        if (word_emit(&tokens, &count, &capacity, &word,
+                      &word_length, &word_capacity) < 0) {
+            goto error;
+        }
+    }
+
+    free(word);
 
     *out_tokens = tokens;
     return count;
 
 error:
+    free(word);
     tokens_free(tokens, count);
     return -1;
 }

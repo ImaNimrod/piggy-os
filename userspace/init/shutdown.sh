@@ -1,3 +1,3 @@
-#!/usr/bin/sh
+#!/bin/sh
 
 kill -s USR1 1

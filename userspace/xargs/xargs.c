@@ -182,7 +182,7 @@ int main(int argc, char* argv[]) {
 
     char** args = malloc(capacity * sizeof(char*));
     if (!args) {
-        err(EXIT_FAILURE, "malloc");
+        errx(EXIT_FAILURE, "malloc");
     }
 
     for (size_t i = 0; i < command_argc; i++) {

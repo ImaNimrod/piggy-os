@@ -1,27 +1,45 @@
-init_exe = executable(
+executable(
   'init',
   'init.c',
   dependencies: libconfig_dep,
   install: true,
-  install_dir: get_option('bindir')
+  install_dir: get_option('bindir'),
 )
 
 install_data(
-  'reboot',
-  install_dir: get_option('bindir')
+  'reboot.sh',
+  install_dir: get_option('bindir'),
+  rename: 'reboot',
 )
 
 install_data(
-  'shutdown',
-  install_dir: get_option('bindir')
+  'shutdown.sh',
+  install_dir: get_option('bindir'),
+  rename: 'shutdown',
 )
 
-install_data(
-  'init.8',
-  install_dir: get_option('mandir') / 'man8'
+custom_target(
+  'init.8.gz',
+  input: 'init.8',
+  output: 'init.8.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man8',
 )
 
-install_data(
-  'rc.conf.5',
-  install_dir: get_option('mandir') / 'man5'
+custom_target(
+  'rc.conf.5.gz',
+  input: 'rc.conf.5',
+  output: 'rc.conf.5.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man5',
 )

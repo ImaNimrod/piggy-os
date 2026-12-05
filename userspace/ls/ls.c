@@ -87,14 +87,16 @@ static inline const char* get_mode_suffix(mode_t mode) {
         return "";
     }
 
-    if (S_ISDIR(mode)) {
-        return "/";
+    switch (mode & S_IFMT) {
+        case S_IFDIR:
+            return "/";
+        case S_IFIFO:
+            return "|";
+        case S_IFSOCK:
+            return "=";
+        default:
+            return "";
     }
-    if (S_ISSOCK(mode)) {
-        return "=";
-    }
-
-    return "";
 }
 
 static void add_entry(struct directory_listing* listing, int dirfd, char* entry_name, bool deref_link) {

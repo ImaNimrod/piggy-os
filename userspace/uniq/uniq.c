@@ -68,7 +68,7 @@ int main(int argc, char* argv[]) {
         usage();
     }
 
-    char* in_filename;
+    const char* in_filename;
     FILE* in_fp;
 
     if (argc < 1) {

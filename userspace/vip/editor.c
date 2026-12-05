@@ -112,10 +112,10 @@ bool editor_create(struct editor_state* state, const char* filename) {
             }
 
             char* line = NULL;
-            size_t linecap = 0;
-            ssize_t len;
+            size_t capacity = 0;
+            ssize_t length;
 
-            while ((len = getline(&line, &linecap, fp)) != -1) {
+            while ((length = getline(&line, &capacity, fp)) != -1) {
                 if (state->row_count == state->row_capacity) {
                     size_t new_capacity = state->row_capacity ? state->row_capacity * 2 : 16;
 
@@ -124,7 +124,7 @@ bool editor_create(struct editor_state* state, const char* filename) {
                     state->row_capacity = new_capacity;
                 }
 
-                size_t rowlen = (len > 0 && line[len - 1] == '\n') ? len - 1 : len;
+                size_t rowlen = (length > 0 && line[length - 1] == '\n') ? length - 1 : length;
 
                 state->rows[state->row_count].buf = xmalloc(rowlen + 1);
 

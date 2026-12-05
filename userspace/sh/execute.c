@@ -474,11 +474,6 @@ static int run_program(char** argv) {
 }
 
 int execute_line(char* line) {
-    char* comment = strchr(line, '#');
-    if (comment) {
-        *comment = '\0';
-    }
-
     if (*line == '\0') {
         return 0;
     }
@@ -487,7 +482,7 @@ int execute_line(char* line) {
 
     struct token* tokens;
 
-    int token_count = tokenize(line, &tokens);
+    int token_count = tokenize(line, &tokens, shell_argc, shell_argv);
     if (token_count < 0) {
         return 1;
     }

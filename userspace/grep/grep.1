@@ -1,0 +1,50 @@
+.TH GREP "1" "December 2026" "PiggyOS" "User Commands"
+
+.SH NAME
+grep \- print lines that match patterns
+
+.SH SYNOPSIS
+
+.B grep
+[\fI\,OPTION\/\fR]... \fI\,PATTERNS\/\fR... [\fI\,FILE\/\fR]...
+
+.SH DESCRIPTION
+
+.PP
+Search for patterns in each FILE and print every line that matches a given pattern.
+PATTERNS is one ore more patterns seperated by newline characters.
+
+.PP
+With no FILE, read standard input.
+
+.SH OPTIONS
+
+.TP
+.B \-E
+Interpret PATTERNS as extended regular expressions.
+
+.TP
+.B \-F
+Interpret PATTERNS as fixed strings, not regular expressions.
+
+.TP
+.B \-i
+Ignore case distinctions in patterns and input data.
+
+.TP
+.B \-n
+Prefix each line of ouput with the line number within its input file.
+
+.TP
+.B \-v
+Select non-matching lines.
+
+.SH AUTHOR
+Written by nimrod.
+
+.SH BUGS
+Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
+
+.SH COPYRIGHT
+Copyright (c) 2026 nimrod
+License MIT: The MIT License <https://mit-license.org/>.

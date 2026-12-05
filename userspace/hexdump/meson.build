@@ -1,11 +1,19 @@
-hexdump_exe = executable(
+executable(
   'hexdump',
   'hexdump.c',
   install: true,
-  install_dir: get_option('bindir')
+  install_dir: get_option('bindir'),
 )
 
-install_data(
-  'hexdump.1',
-  install_dir: get_option('mandir') / 'man1'
+custom_target(
+  'hexdump.1.gz',
+  input: 'hexdump.1',
+  output: 'hexdump.1.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man1',
 )

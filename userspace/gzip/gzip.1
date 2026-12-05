@@ -1,0 +1,61 @@
+.TH GZIP "1" "December 2026" "PiggyOS" "User Commands"
+
+.SH NAME
+gzip \- compress or decompress files
+
+.SH SYNOPSIS
+
+.B gzip
+[\fI\,OPTION\/\fR]... [\fI\,FILE\/\fR]...
+
+.SH DESCRIPTION
+
+.PP
+The gzip utility compresses or decompresses files using the GNU zip (gzip) format.
+Compressed files are given the .gz extension by default.
+
+.PP
+When compressing a file, gzip replaces the original file with its compressed version unless otherwise specified.
+When decompressing a file, the .gz extension is removed from the output filename.
+
+.PP
+With no FILE, or when FILE is \-, read standard input.
+
+.SH OPTIONS
+
+.TP \-#
+Set the compression quality to #, where # is an integer from 1 to 9. -1 indicates the fastest (least) compression, while -9 indicates the slowest (best) compression.
+
+.TP
+.B \-c
+Write output to standard output; keep original files unchanged. If there are multiple input files, the output consists of a sequence of independently compressed objects.
+
+.TP
+.B \-d
+Decompress instead of compress.
+
+.TP
+.B \-f
+Force compression or decompression even if the corresponding file already exists.
+
+.TP
+.B \-k
+Do not delete input files during compression or decompression.
+
+.TP
+.B \-t
+Check the compressed file integrity then quit.
+
+.TP
+.B \-v
+Enable verbose output.
+
+.SH AUTHOR
+Written by nimrod.
+
+.SH BUGS
+Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
+
+.SH COPYRIGHT
+Copyright (c) 2026 nimrod
+License MIT: The MIT License <https://mit-license.org/>.

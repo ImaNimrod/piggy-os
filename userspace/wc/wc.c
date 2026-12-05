@@ -106,7 +106,7 @@ int main(int argc, char* argv[]) {
         errx(EXIT_FAILURE, "malloc");
     }
 
-    int ret;
+    int ret = EXIT_SUCCESS;
 
     if (argc == 0) {
         ret = do_wc("stdin", STDIN_FILENO);
@@ -122,12 +122,11 @@ int main(int argc, char* argv[]) {
             fd = STDIN_FILENO;
         } else {
             fd = open(filename, O_RDONLY);
-        }
-
-        if (fd < 0) {
-            warn("cannot open '%s'", filename);
-            ret = EXIT_FAILURE;
-            continue;
+            if (fd < 0) {
+                warn("cannot open '%s'", filename);
+                ret = EXIT_FAILURE;
+                continue;
+            }
         }
 
         if (do_wc(filename, fd) != EXIT_SUCCESS) {

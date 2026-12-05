@@ -11,7 +11,7 @@ struct token {
     char* text;
 };
 
-int tokenize(const char* line, struct token** out_tokens);
+int tokenize(const char* line, struct token** out_tokens, int argc, char** argv);
 void tokens_free(struct token* tokens, size_t count);
 
 #endif /* _TOKENIZER_H */

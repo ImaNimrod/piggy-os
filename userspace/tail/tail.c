@@ -156,7 +156,7 @@ int main(int argc, char* argv[]) {
         errx(EXIT_FAILURE, "malloc");
     }
 
-    int ret;
+    int ret = EXIT_SUCCESS;
 
     if (argc == 0) {
         ret = byte_count == -1 ? tail_lines("stdin", STDIN_FILENO, line_count, line_delimiter) : tail_bytes("stdin", STDIN_FILENO, byte_count);
@@ -172,12 +172,11 @@ int main(int argc, char* argv[]) {
             fd = STDIN_FILENO;
         } else {
             fd = open(filename, O_RDONLY);
-        }
-
-        if (fd < 0) {
-            warn("cannot open '%s'", filename);
-            ret = EXIT_FAILURE;
-            continue;
+            if (fd < 0) {
+                warn("cannot open '%s'", filename);
+                ret = EXIT_FAILURE;
+                continue;
+            }
         }
 
         if (verbose || (!quiet && argc > 1)) {

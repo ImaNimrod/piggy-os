@@ -6,6 +6,8 @@
 
 #define BUFSIZE (8 * 1024)
 
+static char* buf;
+
 struct out_file {
     int fd;
     const char* filename;
@@ -70,15 +72,19 @@ int main(int argc, char* argv[]) {
         add_file(&file_list, fd, argv[i]);
     }
 
-    char buf[BUFSIZE];
+    if (!(buf = malloc(BUFSIZE))) {
+        errx(EXIT_FAILURE, "malloc");
+    }
 
     struct out_file* iter;
 
     ssize_t nread;
     while ((nread = read(STDIN_FILENO, buf, BUFSIZE)) > 0) {
         iter = file_list;
+
         while (iter) {
             off_t off = 0;
+
             while (off < nread) {
                 ssize_t nwritten = write(iter->fd, buf + off, nread - off);
                 if (nwritten <= 0) {
@@ -95,7 +101,9 @@ int main(int argc, char* argv[]) {
     }
 
     if (nread < 0) {
-        err(EXIT_FAILURE, "read(stdin)");
+        warn("read(stdin)");
+        ret = EXIT_FAILURE;
+        goto end;
     }
 
     iter = file_list;
@@ -110,5 +118,7 @@ int main(int argc, char* argv[]) {
         iter = next;
     }
 
+end:
+    free(buf);
     return ret;
 }

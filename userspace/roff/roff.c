@@ -489,15 +489,15 @@ static bool parse_roff(const char* filename) {
     ctx.previous_font = ctx.current_font = 'R';
 
     char* line = NULL;
-    size_t avail = 0;
-    ssize_t len;
+    size_t capacity = 0;
+    ssize_t length;
 
 	bool ret = true;
 
-    while ((len = getline(&line, &avail, fp)) >= 0) {
-        if (len && line[len-1] == '\n') {
-            line[len-1] = '\0';
-            len--;
+    while ((length = getline(&line, &capacity, fp)) >= 0) {
+        if (length && line[length - 1] == '\n') {
+            line[length - 1] = '\0';
+            length--;
         }
 
         if (*line == '\'') {

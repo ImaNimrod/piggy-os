@@ -48,11 +48,10 @@ static bool buffer_ensure(struct page_buffer* buf, size_t index) {
     }
 
     char* line = NULL;
-    size_t n = 0;
+    size_t capacity = 0;
 
     while (buf->size <= index) {
-        ssize_t r = getline(&line, &n, buf->fp);
-        if (r == -1) {
+        if (getline(&line, &capacity, buf->fp) < 0) {
             buf->eof = true;
             free(line);
             return index < buf->size;
@@ -65,12 +64,24 @@ static bool buffer_ensure(struct page_buffer* buf, size_t index) {
     return true;
 }
 
+static void buffer_free(struct page_buffer* buf) {
+    for (size_t i = 0; i < buf->size; i++) {
+        free(buf->lines[i]);
+    }
+
+    free(buf->lines);
+
+    if (buf->fp != stdin) {
+        fclose(buf->fp);
+    }
+}
+
 static void buffer_load_all(struct page_buffer* buf) {
     char* line = NULL;
-    size_t n = 0;
+    size_t capacity = 0;
 
     while (!buf->eof) {
-        if (getline(&line, &n, buf->fp) == -1) {
+        if (getline(&line, &capacity, buf->fp) < 0) {
             buf->eof = true;
             break;
         }
@@ -79,17 +90,6 @@ static void buffer_load_all(struct page_buffer* buf) {
     }
 
     free(line);
-}
-
-static void buffer_free(struct page_buffer* buf) {
-    for (size_t i = 0; i < buf->size; i++) {
-        free(buf->lines[i]);
-    }
-    free(buf->lines);
-
-    if (buf->fp != stdin) {
-        fclose(buf->fp);
-    }
 }
 
 static int page_content(struct page_buffer* buf) {

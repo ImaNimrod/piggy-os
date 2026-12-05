@@ -110,7 +110,7 @@ int main(int argc, char* argv[]) {
         return canonical ? do_canonical_hexdump("stdin", STDIN_FILENO) : do_hexdump("stdin", STDIN_FILENO);
     }
 
-    int ret;
+    int ret = EXIT_SUCCESS;
 
     for (int i = 0; i < argc; i++) {
         const char* filename = argv[i];
@@ -121,12 +121,11 @@ int main(int argc, char* argv[]) {
             fd = STDIN_FILENO;
         } else {
             fd = open(filename, O_RDONLY);
-        }
-
-        if (fd < 0) {
-            warn("%s", filename);
-            ret = EXIT_FAILURE;
-            continue;
+            if (fd < 0) {
+                warn("%s", filename);
+                ret = EXIT_FAILURE;
+                continue;
+            }
         }
 
         if (i > 0) {

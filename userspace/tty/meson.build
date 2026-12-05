@@ -1,11 +1,19 @@
-tty_exe = executable(
+executable(
   'tty',
   'tty.c',
   install: true,
-  install_dir: get_option('bindir')
+  install_dir: get_option('bindir'),
 )
 
-install_data(
-  'tty.1',
-  install_dir: get_option('mandir') / 'man1'
+custom_target(
+  'tty.1.gz',
+  input: 'tty.1',
+  output: 'tty.1.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man1',
 )

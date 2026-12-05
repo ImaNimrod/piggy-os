@@ -9,15 +9,16 @@
 #include <unistd.h>
 
 #define DEFAULT_PAGER_CMD   "/usr/bin/more"
+#define GZIP_CMD            "/usr/bin/gzip"
 #define ROFF_CMD            "/usr/bin/roff"
 
 #define SIZEOF_ARRAY(xs) (sizeof((xs)) / sizeof((xs)[0]))
 
 static const char* SECTIONS[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
 
-static inline char* build_path(const char* section, const char* page) {
+static inline char* build_path(const char* section, const char* page, bool compressed) {
     char* path;
-    if (asprintf(&path, "%s/man%s/%s.%s", _PATH_MAN, section, page, section) < 0) {
+    if (asprintf(&path, "%s/man%s/%s.%s%s", _PATH_MAN, section, page, section, compressed ? ".gz" : "") < 0) {
         err(EXIT_FAILURE, "asprintf");
     }
 
@@ -34,24 +35,34 @@ static inline bool check_file(const char* path) {
     return false;
 }
 
+static inline bool is_gzip_file(const char* path) {
+    size_t length = strlen(path);
+    return length >= 3 && strcmp(path + length - 3, ".gz") == 0;
+}
+
 static char* find_page(const char* section, const char* page) {
     if (section) {
-        char* path = build_path(section, page);
-        if (check_file(path)) {
-            return path;
+        for (int i = 0; i < 2; i++) {
+            char* path = build_path(section, page, i);
+            if (check_file(path)) {
+                return path;
+            }
+
+            free(path);
         }
 
-        free(path);
         return NULL;
     }
 
     for (size_t i = 0; i < SIZEOF_ARRAY(SECTIONS); i++) {
-        char* path = build_path(SECTIONS[i], page);
-        if (check_file(path)) {
-            return path;
-        }
+        for (int j = 0; j < 2; j++) {
+            char* path = build_path(SECTIONS[i], page, j);
+            if (check_file(path)) {
+                return path;
+            }
 
-        free(path);
+            free(path);
+        }
     }
 
     return NULL;
@@ -71,9 +82,16 @@ static const char* get_pager(void) {
     return DEFAULT_PAGER_CMD;
 }
 
-static int run_pipeline(const char* file) {
-    int pipefd[2];
-    if (pipe(pipefd) < 0) {
+
+static int run_pipeline(const char* file, bool compressed) {
+    int roff_pipe[2];
+    int pager_pipe[2];
+
+    if (pipe(roff_pipe) < 0) {
+        err(EXIT_FAILURE, "pipe");
+    }
+
+    if (pipe(pager_pipe) < 0) {
         err(EXIT_FAILURE, "pipe");
     }
 
@@ -83,17 +101,27 @@ static int run_pipeline(const char* file) {
     }
 
     if (roff_pid == 0) {
-        close(pipefd[0]);
+        close(pager_pipe[0]);
+        close(roff_pipe[1]);
 
-        if (dup2(pipefd[1], STDOUT_FILENO) < 0) {
+        if (compressed) {
+            if (dup2(roff_pipe[0], STDIN_FILENO) < 0) {
+                err(EXIT_FAILURE, "dup2");
+            }
+        }
+
+        if (dup2(pager_pipe[1], STDOUT_FILENO) < 0) {
             err(EXIT_FAILURE, "dup2");
         }
 
-        close(pipefd[1]);
+        close(roff_pipe[0]);
+        close(pager_pipe[1]);
 
-        char* roff_cmd[] = { ROFF_CMD, (char*) file, NULL };
-        execvp(roff_cmd[0], roff_cmd);
-        err(EXIT_FAILURE, "execvp(roff)");
+        char* roff_file_argv[] = { ROFF_CMD, (char*) file, NULL };
+        char* roff_stdin_argv[] = { ROFF_CMD, NULL };
+
+        execvp(ROFF_CMD, compressed ? roff_stdin_argv : roff_file_argv);
+        err(EXIT_FAILURE, "execvp(%s)", ROFF_CMD);
     }
 
     pid_t pager_pid = fork();
@@ -102,23 +130,61 @@ static int run_pipeline(const char* file) {
     }
 
     if (pager_pid == 0) {
-        close(pipefd[1]);
-        dup2(pipefd[0], STDIN_FILENO);
-        close(pipefd[0]);
+        close(roff_pipe[0]);
+        close(roff_pipe[1]);
+        close(pager_pipe[1]);
+
+        if (dup2(pager_pipe[0], STDIN_FILENO) < 0) {
+            err(EXIT_FAILURE, "dup2");
+        }
+
+        close(pager_pipe[0]);
 
         char* pager_cmd[] = { "sh", "-c", (char*) get_pager(), NULL };
         execvp(pager_cmd[0], pager_cmd);
-        err(EXIT_FAILURE, "execvp(pager)");
+        err(EXIT_FAILURE, "execvp(%s)", pager_cmd[0]);
     }
 
-    close(pipefd[0]);
-    close(pipefd[1]);
+    pid_t gzip_pid = -1;
+
+    if (compressed) {
+        gzip_pid = fork();
+        if (gzip_pid < 0) {
+            err(EXIT_FAILURE, "fork");
+        }
+
+        if (gzip_pid == 0) {
+            close(roff_pipe[0]);
+            close(pager_pipe[0]);
+            close(pager_pipe[1]);
+
+            if (dup2(roff_pipe[1], STDOUT_FILENO) < 0) {
+                err(EXIT_FAILURE, "dup2");
+            }
+
+            close(roff_pipe[1]);
+
+            char* gzip_cmd[] = { GZIP_CMD, "-cd", (char*) file, NULL };
+            execvp(gzip_cmd[0], gzip_cmd);
+            err(EXIT_FAILURE, "execvp(%s)", GZIP_CMD);
+        }
+    }
+
+    close(roff_pipe[0]);
+    close(roff_pipe[1]);
+    close(pager_pipe[0]);
+    close(pager_pipe[1]);
 
     int roff_status = 0;
     int pager_status = 0;
+    int gzip_status = 0;
 
     waitpid(roff_pid, &roff_status, 0);
     waitpid(pager_pid, &pager_status, 0);
+
+    if (compressed) {
+        waitpid(gzip_pid, &gzip_status, 0);
+    }
 
     if (WIFEXITED(pager_status)) {
         int code = WEXITSTATUS(pager_status);
@@ -130,13 +196,25 @@ static int run_pipeline(const char* file) {
     }
 
     if (WIFEXITED(roff_status)) {
-        return WEXITSTATUS(roff_status);
+        int code = WEXITSTATUS(roff_status);
+        if (code != 0) {
+            return code;
+        }
     } else if (WIFSIGNALED(roff_status)) {
         return 128 + WTERMSIG(roff_status);
     }
 
-    return EXIT_FAILURE;
+    if (compressed) {
+        if (WIFEXITED(gzip_status)) {
+            return WEXITSTATUS(gzip_status);
+        } else if (WIFSIGNALED(gzip_status)) {
+            return 128 + WTERMSIG(gzip_status);
+        }
+    }
+
+    return EXIT_SUCCESS;
 }
+
 
 static void usage(void) {
     fprintf(stderr, "usage: man [SECTION] PAGE\n"
@@ -203,7 +281,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    int ret = run_pipeline(path);
+    int ret = run_pipeline(path, is_gzip_file(path));
 
     free(path);
     return ret;

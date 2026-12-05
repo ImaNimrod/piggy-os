@@ -1,11 +1,19 @@
-seq_exe = executable(
+executable(
   'seq',
   'seq.c',
   install: true,
-  install_dir: get_option('bindir')
+  install_dir: get_option('bindir'),
 )
 
-install_data(
-  'seq.1',
-  install_dir: get_option('mandir') / 'man1'
+custom_target(
+  'seq.1.gz',
+  input: 'seq.1',
+  output: 'seq.1.gz',
+  command: [
+    'sh', '-c',
+    'gzip -c "$1" > "$2"',
+    'sh', '@INPUT@', '@OUTPUT@',
+  ],
+  install: true,
+  install_dir: get_option('mandir') / 'man1',
 )
