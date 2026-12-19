@@ -84,7 +84,7 @@ static void work_await(struct uacpi_work_context* context) {
             return;
         }
 
-        scheduler_sleep(this_cpu()->scheduler.current_thread, MS_TO_NS(100));
+        scheduler_sleep(MS_TO_NS(100));
     }
 }
 
@@ -110,8 +110,12 @@ void* uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len) {
 
     uintptr_t paddr = ALIGN_DOWN(addr, PAGE_SIZE_4KB);
     uintptr_t vaddr = paddr + HIGH_VMA;
+    size_t length = ALIGN_UP(offset + len, PAGE_SIZE_4KB);
 
-    pagemap_map_range(kernel_pagemap, vaddr, paddr, ALIGN_UP(len + offset, PAGE_SIZE_4KB), PTE_PRESENT | PTE_WRITABLE | PTE_NX);
+    page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
+
+    pagemap_map_range(kernel_pagemap, vaddr, paddr, length,
+            PTE_PRESENT | PTE_WRITABLE | PTE_NX, page_size);
 
     return (void*) (vaddr + offset);
 }
@@ -302,7 +306,7 @@ void uacpi_kernel_stall(uacpi_u8 usec) {
 }
 
 void uacpi_kernel_sleep(uacpi_u64 msec) {
-    scheduler_sleep(this_cpu()->scheduler.current_thread, MS_TO_NS(msec));
+    scheduler_sleep(MS_TO_NS(msec));
 }
 
 uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 initial_units) {

@@ -1,5 +1,6 @@
 #include <cpu/smp.h>
 #include <errno.h>
+#include <fs/pipe.h>
 #include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <mem/paging.h>
@@ -54,6 +55,7 @@ static int tmpfs_link(struct vfs_node* dir, const char* name, struct vfs_node* n
 static int tmpfs_symlink(struct vfs_node* dir, const char* name, const char* target);
 static ssize_t tmpfs_readlink(struct vfs_node* node, char* buf, size_t length);
 static int tmpfs_unlink(struct vfs_node* parent, struct vfs_node* child, const char* name);
+static int tmpfs_open(struct vfs_node** node, int flags);
 static ssize_t tmpfs_read(struct vfs_node* node, void* buf, size_t count, off_t offset, int flags);
 static ssize_t tmpfs_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags);
 static int tmpfs_ioctl(struct vfs_node* node, int request, void* argp);
@@ -78,6 +80,7 @@ static struct vfs_node_ops tmpfs_node_ops = {
     .symlink = tmpfs_symlink,
     .readlink = tmpfs_readlink,
     .unlink = tmpfs_unlink,
+    .open = tmpfs_open,
     .read = tmpfs_read,
     .write = tmpfs_write,
     .ioctl = tmpfs_ioctl,
@@ -204,7 +207,7 @@ static int tmpfs_create(struct vfs_node* parent, const char* name, vfs_type_t ty
     }
 
     if (!hashmap_set(tparent->children, name, name_len, new)) {
-        new->ops->unlock((struct vfs_node*) new);
+        VFS_NODE_UNREF(new);
         return -ENOMEM;
     }
 
@@ -439,6 +442,42 @@ static int tmpfs_unlink(struct vfs_node* parent, struct vfs_node* child, const c
     return 0;
 }
 
+static int tmpfs_open(struct vfs_node** node, int flags) {
+    struct vfs_node* original = *node;
+
+    if (original->type == VFS_TYPE_SOCKET) {
+        kpanic(NULL, true, "TODO: implement socket binding");
+    }
+
+    if (original->type != VFS_TYPE_FIFO) {
+        return 0;
+    }
+
+    struct vfs_node* pipe;
+
+    int ret = pipe_get_binding(original, &pipe);
+    if (ret < 0) {
+        return ret;
+    }
+
+    original->ops->unlock(original);
+
+    pipe->ops->lock(pipe);
+    ret = pipe->ops->open(&pipe, flags);
+
+    if (ret < 0) {
+        pipe->ops->unlock(pipe);
+        original->ops->lock(original);
+        VFS_NODE_UNREF(pipe);
+        return ret;
+    }
+
+    *node = pipe;
+    VFS_NODE_UNREF(original);
+
+    return 0;
+}
+
 static ssize_t tmpfs_read(struct vfs_node* node, void* buf, size_t count, off_t offset, int flags) {
     (void) flags;
 
@@ -486,13 +525,22 @@ static ssize_t tmpfs_read(struct vfs_node* node, void* buf, size_t count, off_t 
 static ssize_t tmpfs_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags) {
     (void) flags;
 
+    if (count == 0) {
+        return 0;
+    }
+
     if (node->type == VFS_TYPE_DIRECTORY) {
         return -EISDIR;
     }
 
+
     struct tmpfs_node* tnode = (struct tmpfs_node*) node;
 
-    off_t end = offset + count;
+    off_t end;
+    if (offset < 0 || count > (size_t) -1 || __builtin_add_overflow(offset, (off_t) count, &end)) {
+        return -EOVERFLOW;
+    }
+
     if (end != 0 && end >= tnode->stat.st_size) {
         tnode->stat.st_size = end;
         tnode->stat.st_blocks = DIV_CEIL(end, tnode->stat.st_blksize);
@@ -751,23 +799,34 @@ static int tmpfs_unlock(struct vfs_node* node) {
 static void tmpfs_inactive(struct vfs_node* node) {
     struct tmpfs_node* tnode = (struct tmpfs_node*) node;
 
-    if (tnode->type == VFS_TYPE_REGULAR) {
-        for (size_t i = 0; i < vector_size(tnode->pages); i++) {
-            uintptr_t* page = (uintptr_t*) vector_get(tnode->pages, i);
-            if (page && *page) {
-                pmm_free(*page, 1);
+    switch (tnode->type) {
+        case VFS_TYPE_REGULAR:
+            for (size_t i = 0; i < vector_size(tnode->pages); i++) {
+                uintptr_t* page = (uintptr_t*) vector_get(tnode->pages, i);
+                if (page && *page) {
+                    pmm_free(*page, 1);
+                }
             }
-        }
 
-        vector_destroy(tnode->pages);
-    } else if (tnode->type == VFS_TYPE_DIRECTORY) {
-        if (hashmap_size(tnode->children) > 0) {
-            kpanic(NULL, true, "nonempty tmpfs directory node is being released");
-        }
+            vector_destroy(tnode->pages);
+            break;
+        case VFS_TYPE_DIRECTORY:
+            if (hashmap_size(tnode->children) > 0) {
+                kpanic(NULL, true, "nonempty tmpfs directory node is being released");
+            }
 
-        hashmap_destroy(tnode->children);
-    } else if (tnode->type == VFS_TYPE_SYMLINK) {
-        kfree(tnode->symlink);
+            hashmap_destroy(tnode->children);
+            break;
+        case VFS_TYPE_SYMLINK:
+            kfree(tnode->symlink);
+            break;
+        case VFS_TYPE_FIFO:
+            if (tnode->pipe_binding) {
+                VFS_NODE_UNREF(tnode->pipe_binding);
+            }
+            break;
+        default:
+            break;
     }
 
     if (likely(tnode->parent)) {

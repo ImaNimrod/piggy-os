@@ -8,12 +8,19 @@
 #include <utils/macros.h>
 #include <utils/usercopy.h>
 
-void sys_mkdir(struct registers* r) {
+void sys_mknod(struct registers* r) {
     int dirfd = r->rdi;
     const char* path = (const char*) r->rsi;
+    mode_t mode = r->rdx;
 
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
     struct process* current_process = current_thread->process;
+
+    vfs_type_t type = vfs_type_from_mode(mode);
+    if (type == VFS_TYPE_UNKNOWN || type == VFS_TYPE_SYMLINK) {
+        r->rax = -EINVAL;
+        return;
+    }
 
     int ret;
 
@@ -39,7 +46,7 @@ void sys_mkdir(struct registers* r) {
     struct file* dirfile = NULL;
     struct vfs_node* dirnode = NULL;
     if ((ret = file_resolve_dirfd(current_process, dirfd, kpath, &dirfile, &dirnode)) == 0) {
-        ret = vfs_create(dirnode, kpath, VFS_TYPE_DIRECTORY, NULL);
+        ret = vfs_create(dirnode, kpath, type, NULL);
         file_cleanup_dirfd(dirfile, dirnode);
     }
 

@@ -1,7 +1,7 @@
 executable(
   'dhcpd',
   'dhcpd.c',
-  dependencies: libconfig_dep,
+  dependencies: libconfig_dependency,
   install: true,
   install_dir: get_option('bindir'),
 )

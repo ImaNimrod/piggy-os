@@ -19,17 +19,22 @@ void sys_ioctl(struct registers* r) {
         return;
     }
 
+    int ret;
+
     int acc_mode = file->flags & O_ACCMODE;
     if (acc_mode & O_PATH) {
-        r->rax = -EBADF;
-        return;
+        ret = -EBADF;
+        goto end;
     }
 
     struct vfs_node* node = file->node;
 
     node->ops->lock(node);
-    r->rax = node->ops->ioctl(node, request, argp);
+    ret = node->ops->ioctl(node, request, argp);
     node->ops->unlock(node);
 
+end:
     file_release(file);
+
+    r->rax = ret;
 }

@@ -15,6 +15,8 @@ void sys_fork(struct registers* r) {
         return;
     }
 
+    pid_t child_pid = new_process->pid;
+
     struct thread* new_thread = thread_fork(new_process, current_thread, r);
     if (!new_thread) {
         vmm_context_destroy(new_process->vmm_context);
@@ -28,5 +30,5 @@ void sys_fork(struct registers* r) {
 
     PROCESS_UNREF(new_process);
 
-    r->rax = new_process->pid;
+    r->rax = child_pid;
 }

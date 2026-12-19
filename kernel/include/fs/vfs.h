@@ -3,7 +3,6 @@
 
 #include <stdatomic.h>
 #include <stdint.h>
-#include <sys/timer.h>
 #include <types.h>
 
 #define PATH_MAX_LEN 512
@@ -51,6 +50,7 @@
 #define VFS_STAT_ST_CTIM    (1 << 9)
 
 typedef enum {
+    VFS_TYPE_UNKNOWN = 0,
     VFS_TYPE_REGULAR,
     VFS_TYPE_DIRECTORY,
     VFS_TYPE_BLOCKDEV,
@@ -81,7 +81,7 @@ struct vfs_node_ops {
     ssize_t (*readlink)(struct vfs_node*, char*, size_t);
     int (*unlink)(struct vfs_node*, struct vfs_node*, const char*);
 
-    int (*open)(struct vfs_node*, int);
+    int (*open)(struct vfs_node**, int);
     void (*close)(struct vfs_node*, int);
     ssize_t (*read)(struct vfs_node*, void*, size_t, off_t, int);
     ssize_t (*write)(struct vfs_node*, const void*, size_t, off_t, int);
@@ -117,6 +117,11 @@ struct vfs_node {
     struct vfs_filesystem* filesystem;
     struct vfs_filesystem* mounted;
 
+    union {
+        struct vfs_node* pipe_binding;
+        struct vfs_noe* socket_binding;
+    };
+
     atomic_int refcount;
 };
 
@@ -144,6 +149,27 @@ static inline unsigned char vfs_type_to_dirent(vfs_type_t type) {
             return DT_LNK;
         default:
             return DT_UNKNOWN;
+    }
+}
+
+static inline vfs_type_t vfs_type_from_mode(mode_t mode) {
+    switch (mode & S_IFMT) {
+        case S_IFREG:
+            return VFS_TYPE_REGULAR;
+        case S_IFDIR:
+            return VFS_TYPE_DIRECTORY;
+        case S_IFBLK:
+            return VFS_TYPE_BLOCKDEV;
+        case S_IFCHR:
+            return VFS_TYPE_CHARDEV;
+        case S_IFLNK:
+            return VFS_TYPE_SYMLINK;
+        case S_IFIFO:
+            return VFS_TYPE_FIFO;
+        case S_IFSOCK:
+            return VFS_TYPE_SOCKET;
+        default:
+            return VFS_TYPE_UNKNOWN;
     }
 }
 
@@ -181,12 +207,16 @@ static inline mode_t vfs_type_to_mode(vfs_type_t type) {
 
 int vfs_mount(struct vfs_node* source, struct vfs_node* target_reference, const char* target_path, const char* fs_name);
 int vfs_unmount(struct vfs_node* target_reference, const char* target_path);
+
+void vfs_close(struct vfs_node* node, int flags);
 int vfs_create(struct vfs_node* reference, const char* path, vfs_type_t type, struct vfs_node** result);
-int vfs_rename(struct vfs_node* src, const char* src_path, struct vfs_node* dest, const char* dest_path);
 int vfs_link(struct vfs_node* dest_reference, const char* dest_path, struct vfs_node* link_reference, const char* link_path);
+int vfs_lookup(struct vfs_node* reference, const char* path, int flags, char* last_component, struct vfs_node** result);
+int vfs_open(struct vfs_node* reference, const char* path, int flags, struct vfs_node** ret);
+int vfs_rename(struct vfs_node* src, const char* src_path, struct vfs_node* dest, const char* dest_path);
 int vfs_symlink(struct vfs_node* link_reference, const char* link_path, const char* dest_path);
 int vfs_unlink(struct vfs_node* reference, const char* path);
-int vfs_lookup(struct vfs_node* reference, const char* path, int flags, char* last_component, struct vfs_node** result);
+
 bool vfs_register_fs(const char* name, struct vfs_ops* ops);
 bool vfs_unregister_fs(const char* name);
 void vfs_init(void);

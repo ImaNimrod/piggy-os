@@ -7,7 +7,7 @@
 #include <utils/mutex.h>
 
 #define FILE_REF(file) atomic_fetch_add_explicit(&(file)->refcount, 1, memory_order_relaxed)
-#define FILE_UNREF(file) atomic_fetch_sub_explicit(&(file)->refcount, 1, memory_order_release) - 1
+#define FILE_UNREF(file) (atomic_fetch_sub_explicit(&(file)->refcount, 1, memory_order_release) - 1)
 
 static struct slab_cache* file_cache;
 
@@ -65,49 +65,49 @@ int file_dup(struct process* process, int old_fd, int new_fd, bool exact, bool c
     if (old_fd < 0 || old_fd >= PROCESS_FD_COUNT) {
         return -EBADF;
     }
+
     if (exact && (new_fd < 0 || new_fd >= PROCESS_FD_COUNT)) {
         return -EBADF;
     }
 
-    if (exact && old_fd == new_fd) {
-        return new_fd;
-    }
-
     mutex_acquire(&process->fd_mutex);
 
-    struct file* file = process->fds[old_fd].file;
-    if (!file) {
+    struct file* old_file = process->fds[old_fd].file;
+    if (!old_file) {
         mutex_release(&process->fd_mutex);
         return -EBADF;
     }
 
-    int ret;
-
-    if (exact) {
-        struct file_descriptor* descriptor = &process->fds[new_fd];
-        if (descriptor->file) {
-            file_release(descriptor->file);
-        }
-
-        descriptor->file = file;
-        descriptor->cloexec = cloexec;
-
-        ret = new_fd;
-    } else {
-        int fd = get_free_fd(process, new_fd);
-        if (fd >= 0) {
-            process->fds[fd] = (struct file_descriptor) { file, cloexec };
-        }
-
-        ret = fd;
+    if (exact && old_fd == new_fd) {
+        mutex_release(&process->fd_mutex);
+        return new_fd;
     }
 
-    if (ret >= 0) {
-        FILE_REF(file);
+    int fd;
+    struct file* replaced = NULL;
+
+    if (exact) {
+        fd = new_fd;
+        replaced = process->fds[fd].file;
+
+        FILE_REF(old_file);
+        process->fds[fd] = (struct file_descriptor) { .file = old_file, .cloexec = cloexec };
+    } else {
+        fd = get_free_fd(process, new_fd);
+
+        if (fd >= 0) {
+            FILE_REF(old_file);
+            process->fds[fd] = (struct file_descriptor) { .file = old_file, .cloexec = cloexec };
+        }
     }
 
     mutex_release(&process->fd_mutex);
-    return ret;
+
+    if (replaced) {
+        file_release(replaced);
+    }
+
+    return fd;
 }
 
 void file_fork(struct process* old_process, struct process* new_process) {
@@ -155,15 +155,8 @@ int file_insert(struct process* process, struct file* file, bool cloexec) {
 
 void file_release(struct file* file) {
     if (FILE_UNREF(file) == 0) {
-        struct vfs_node* node = file->node;
-
-        if (node->ops->close) {
-            node->ops->lock(node);
-            node->ops->close(node, file->flags);
-            node->ops->unlock(node);
-        }
-
-        VFS_NODE_UNREF(node);
+        vfs_close(file->node, file->flags);
+        VFS_NODE_UNREF(file->node);
 
         slab_cache_free(file_cache, file);
     }
@@ -191,6 +184,8 @@ int file_resolve_dirfd(struct process* process, int dirfd, const char* path, str
         *dirnode = (*dirfile)->node;
         if ((*dirnode)->type != VFS_TYPE_DIRECTORY) {
             file_release(*dirfile);
+            *dirfile = NULL;
+            *dirnode = NULL;
             return -ENOTDIR;
         }
     }

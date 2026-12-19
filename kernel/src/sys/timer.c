@@ -6,14 +6,29 @@
 #include <utils/list.h>
 #include <utils/log.h>
 #include <utils/macros.h>
+#include <utils/seqlock.h>
+
+struct timer_state {
+    uint64_t initial_count;
+    uint64_t offset_ns;
+};
 
 struct timespec time_realtime;
 
 struct timer_source* timer_source;
 
-static uint64_t initial_count;
-static uint64_t offset;
+static struct timer_state timer_state;
+static seqlock_t timer_state_lock;
+
 static uint64_t last_ns;
+
+static inline uint64_t ticks_to_ns(const struct timer_source* source, uint64_t ticks) {
+    uint64_t seconds = ticks / source->frequency;
+    uint64_t remaining_ticks = ticks % source->frequency;
+    return seconds * NS_PER_S + (remaining_ticks * NS_PER_S) / source->frequency;
+}
+
+static void update_overflow(void);
 
 static bool insert_timer(struct timer_event* event) {
     struct timer_event** link = &this_cpu()->timer_event_list;
@@ -30,9 +45,33 @@ static bool insert_timer(struct timer_event* event) {
     return became_first;
 }
 
+static void update_overflow(void) {
+    if (unlikely(!timer_source)) {
+        return;
+    }
+
+    uint64_t current_count = timer_source->ticks() & timer_source->mask;
+
+    struct timer_state current_state;
+    seqlock_read(&timer_state_lock, &current_state);
+
+    if (unlikely(current_state.initial_count > current_count)) {
+        uint64_t overflowed_by = (current_count - current_state.initial_count) & timer_source->mask;
+
+        struct timer_state new_state = {
+            .initial_count = current_count,
+            .offset_ns = current_state.offset_ns + ticks_to_ns(timer_source, overflowed_by),
+        };
+
+        seqlock_write(&timer_state_lock, &new_state);
+    }
+}
+
 static void timer_irq_handler(struct registers* r, void* arg) {
     (void) r;
     (void) arg;
+
+    update_overflow();
 
     for (;;) {
         uint64_t now = timer_ns_since_boot();
@@ -59,12 +98,20 @@ static void timer_irq_handler(struct registers* r, void* arg) {
         this_cpu()->timer_event_list = event->next;
         event->next = NULL;
 
+        timer_handler_t handler = event->handler;
+        void* event_arg = event->arg;
+        uint64_t repeat_ns = event->repeat_ns;
+
+        if (!repeat_ns) {
+            atomic_store_explicit(&event->state, TIMER_STATE_STOPPED, memory_order_release);
+        }
+
         spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
 
-        event->handler(event->arg);
+        handler(event_arg);
 
-        if (event->repeat_ns) {
-            event->expiration_ns += event->repeat_ns;
+        if (repeat_ns) {
+            event->expiration_ns += repeat_ns;
 
             int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
 
@@ -72,8 +119,6 @@ static void timer_irq_handler(struct registers* r, void* arg) {
             insert_timer(event);
 
             spinlock_release_irqsave(&this_cpu()->timer_event_list_lock, int_state);
-        } else {
-            atomic_store_explicit(&event->state, TIMER_STATE_STOPPED, memory_order_release);
         }
 
         int_state = spinlock_acquire_irqsave(&this_cpu()->timer_event_list_lock);
@@ -134,10 +179,12 @@ uint64_t timer_ns_since_boot(void) {
         return 0;
     }
 
-    uint64_t ticks = timer_source->ticks() & timer_source->mask;
-    uint64_t elapsed = (ticks - initial_count) & timer_source->mask;
+    struct timer_state current_state;
+    seqlock_read(&timer_state_lock, &current_state);
 
-    return offset + ((elapsed * NS_PER_S) / timer_source->frequency);
+    uint64_t ticks = timer_source->ticks() & timer_source->mask;
+    uint64_t elapsed = (ticks - current_state.initial_count) & timer_source->mask;
+    return current_state.offset_ns + ticks_to_ns(timer_source, elapsed);
 }
 
 void timer_wait_ns(uint64_t ns) {
@@ -154,16 +201,16 @@ void timer_source_register(struct timer_source* source) {
         timer_source = source;
 
         if (old_source) {
-            uint64_t old_ticks = old_source->ticks() & old_source->mask;
-            offset = (old_ticks * S_TO_NS(1)) / old_source->frequency;
+            timer_state.offset_ns = ticks_to_ns(old_source, old_source->ticks() & old_source->mask);
         }
 
-        initial_count = timer_source->ticks() & timer_source->mask;
+        timer_state.initial_count = source->ticks() & source->mask;
     }
 
     last_ns = timer_ns_since_boot();
 }
 
 void timer_init(void) {
+    seqlock_init(&timer_state_lock, &timer_state, sizeof(struct timer_state));
     isr_register_handler(TIMER_IRQ_VECTOR, timer_irq_handler, NULL);
 }

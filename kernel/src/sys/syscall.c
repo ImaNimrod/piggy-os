@@ -19,7 +19,7 @@ extern void sys_threadexit(struct registers* r);
 extern void sys_gettid(struct registers* r);
 extern void sys_yield(struct registers* r);
 extern void sys_open(struct registers* r);
-extern void sys_mkdir(struct registers* r);
+extern void sys_mknod(struct registers* r);
 extern void sys_rename(struct registers* r);
 extern void sys_link(struct registers* r);
 extern void sys_symlink(struct registers* r);
@@ -92,7 +92,7 @@ static syscall_handler_t syscall_table[] = {
     [SYS_GETTID]        = sys_gettid,
     [SYS_YIELD]         = sys_yield,
     [SYS_OPEN]          = sys_open,
-    [SYS_MKDIR]         = sys_mkdir,
+    [SYS_MKNOD]         = sys_mknod,
     [SYS_RENAME]        = sys_rename,
     [SYS_LINK]          = sys_link,
     [SYS_SYMLINK]       = sys_symlink,
@@ -152,9 +152,10 @@ static syscall_handler_t syscall_table[] = {
 void syscall_handler(struct registers* r) {
     if (unlikely(r->rax >= SIZEOF_ARRAY(syscall_table))) {
         r->rax = -ENOSYS;
-    } else {
-        syscall_table[r->rax](r);
+        return;
     }
+
+    syscall_table[r->rax](r);
 
     signal_handle_pending(r);
 }

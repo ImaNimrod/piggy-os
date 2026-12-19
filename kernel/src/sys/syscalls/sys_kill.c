@@ -28,7 +28,7 @@ void sys_kill(struct registers* r) {
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
     struct process* current_process = current_thread->process;
 
-    if (signal <= 0 || signal >= NSIG) {
+    if (signal < 0 || signal >= NSIG) {
         r->rax = -EINVAL;
         return;
     }

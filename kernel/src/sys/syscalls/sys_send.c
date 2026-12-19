@@ -23,12 +23,12 @@ void sys_send(struct registers* r) {
         return;
     }
 
-    if (file->node->type != VFS_TYPE_SOCKET) {
-        r->rax = -ENOTSOCK;
-        return;
-    }
-
     int ret = 0;
+
+    if (file->node->type != VFS_TYPE_SOCKET) {
+        ret = -ENOTSOCK;
+        goto end;
+    }
 
     struct sockaddr_storage kaddr;
 
@@ -49,7 +49,6 @@ void sys_send(struct registers* r) {
     }
 
     struct socket_node* socket = (struct socket_node*) file->node;
-
     ret = socket->sockops->send(socket, buf, count, (struct sockaddr*) &kaddr, addr_len);
 
 end:

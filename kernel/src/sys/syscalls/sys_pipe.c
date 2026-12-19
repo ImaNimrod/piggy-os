@@ -47,7 +47,7 @@ void sys_pipe(struct registers* r) {
     }
 
     node->ops->lock(node);
-    node->ops->open(node, O_RDONLY | (flags & ~O_CLOEXEC));
+    node->ops->open(&node, O_RDONLY | (flags & ~O_CLOEXEC));
     node->ops->unlock(node);
 
     ret = file_insert(current_process, read_half, flags & O_CLOEXEC);
@@ -64,7 +64,7 @@ void sys_pipe(struct registers* r) {
     }
 
     node->ops->lock(node);
-    node->ops->open(node, O_WRONLY | (flags & ~O_CLOEXEC));
+    node->ops->open(&node, O_WRONLY | (flags & ~O_CLOEXEC));
     node->ops->unlock(node);
 
     ret = file_insert(current_process, write_half, flags & O_CLOEXEC);
@@ -89,6 +89,8 @@ error:
     } else {
         if (read_half) {
             file_release(read_half);
+        } else {
+            VFS_NODE_UNREF(node);
         }
     }
 
@@ -97,11 +99,8 @@ error:
     } else {
         if (write_half) {
             file_release(write_half);
+        } else {
+            VFS_NODE_UNREF(node);
         }
-    }
-
-    if (node) {
-        VFS_NODE_UNREF(node);
-        VFS_NODE_UNREF(node);
     }
 }

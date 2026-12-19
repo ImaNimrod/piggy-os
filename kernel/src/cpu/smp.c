@@ -13,7 +13,6 @@
 
 extern struct limine_mp_request mp_request;
 
-uintptr_t bsp_lapic_addr;
 uint32_t bsp_lapic_id;
 size_t cpu_count = 1;
 struct cpu_local* cpu_local_data;
@@ -196,6 +195,8 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
     if (ebx & (1 << 20)) {
         cr4 |= (1 << 21);
         cpu_local->has_smap = true;
+    } else {
+        cpu_local->has_smap = false;
     }
 
     // If UMIP is supported, enable it
@@ -246,11 +247,6 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
     wrmsr(MSR_IA32_STAR, 0x13000800000000);
     wrmsr(MSR_IA32_LSTAR, (uint64_t) syscall_entry);
     wrmsr(MSR_IA32_SFMASK, (uint64_t) 0x700);
-
-    // Use the same lapic base address mapping for all cpus
-    if (cpu_local->lapic_id != bsp_lapic_id) {
-        wrmsr(MSR_IA32_APIC_BASE, bsp_lapic_addr | (rdmsr(MSR_IA32_APIC_BASE) & 0xfff));
-    }
 
     lapic_percpu_init();
     scheduler_percpu_init();

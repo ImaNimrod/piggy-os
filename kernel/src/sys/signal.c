@@ -72,7 +72,13 @@ void signal_handle_pending(struct registers* r) {
         spinlock_release_irqsave(&current_thread->signal_lock, int_state);
 
         int_state = spinlock_acquire_irqsave(&current_process->signal_actions_lock);
+
         struct sigaction action = current_process->signal_actions[signal - 1];
+
+        if (action.sa_flags & SA_RESETHAND) {
+            current_process->signal_actions[signal - 1].sa_handler = SIG_DFL;
+        }
+
         spinlock_release_irqsave(&current_process->signal_actions_lock, int_state);
 
         if (action.sa_handler == SIG_IGN) {
@@ -99,12 +105,6 @@ void signal_handle_pending(struct registers* r) {
         current_thread->signal_mask |= (action.sa_mask & ~UNBLOCKABLE_SIGNALS);
 
         spinlock_release_irqsave(&current_thread->signal_lock, int_state);
-
-        int_state = spinlock_acquire_irqsave(&current_process->signal_actions_lock);
-        if (action.sa_flags & SA_RESETHAND) {
-            current_process->signal_actions[signal - 1].sa_handler = SIG_DFL;
-        }
-        spinlock_release_irqsave(&current_process->signal_actions_lock, int_state);
 
         uintptr_t frame_sp;
         if ((action.sa_flags & SA_ONSTACK) && !(current_thread->signal_stack.ss_flags & SS_DISABLE) && !signal_on_altstack(current_thread, r->rsp)) {
@@ -199,17 +199,37 @@ bool signal_on_altstack(struct thread* thread, uintptr_t sp) {
 int signal_send_process(struct process* process, int signal) {
     spinlock_acquire(&process->thread_list_lock);
 
+    if (signal == SIGKILL) {
+        for (size_t i = 0; i < vector_size(process->threads); i++) {
+            struct thread* thread = *vector_get(process->threads, i);
+
+            bool int_state = spinlock_acquire_irqsave(&thread->signal_lock);
+            thread->pending_signals |= 1ULL << (signal - 1);
+            spinlock_release_irqsave(&thread->signal_lock, int_state);
+
+            scheduler_wakeup(thread, -EINTR);
+        }
+
+        spinlock_release(&process->thread_list_lock);
+        return 0;
+    }
+
     for (size_t i = 0; i < vector_size(process->threads); i++) {
         struct thread* thread = *vector_get(process->threads, i);
 
         bool int_state = spinlock_acquire_irqsave(&thread->signal_lock);
-        bool unblocked = signal == SIGKILL || signal == SIGSTOP || !(thread->signal_mask & (1ULL << (signal - 1)));
+        bool unblocked = !(thread->signal_mask & (1ULL << (signal - 1)));
         spinlock_release_irqsave(&thread->signal_lock, int_state);
 
         if (unblocked) {
-            int ret = signal_send_thread(thread, signal);
+            int_state = spinlock_acquire_irqsave(&thread->signal_lock);
+            thread->pending_signals |= 1ULL << (signal - 1);
+            spinlock_release_irqsave(&thread->signal_lock, int_state);
+
             spinlock_release(&process->thread_list_lock);
-            return ret;
+
+            scheduler_wakeup(thread, -EINTR);
+            return 0;
         }
     }
 

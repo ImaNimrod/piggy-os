@@ -131,6 +131,26 @@ static int exec_internal(char* path, int argc, char** argv, char** envp, size_t 
         free_string_array(old_argv);
         argv = new_argv;
 
+        if (reference) {
+            VFS_NODE_UNREF(reference);
+            reference = NULL;
+        }
+        if (node) {
+            VFS_NODE_UNREF(node);
+            node = NULL;
+        }
+        if (ld_path) {
+            kfree(ld_path);
+            ld_path = NULL;
+        }
+        if (ld_node) {
+            VFS_NODE_UNREF(ld_node);
+            ld_node = NULL;
+        }
+
+        vmm_context_destroy(new_vmm_context);
+        new_vmm_context = NULL;
+
         ret = exec_internal(interp, new_argc, argv, envp, depth + 1);
         goto end;
     } else if (ret < 0) {
@@ -159,6 +179,9 @@ static int exec_internal(char* path, int argc, char** argv, char** envp, size_t 
 
     uintptr_t stack_top = elf_setup_stack(user_stack_vaddr + USER_STACK_SIZE, user_stack_paddr + USER_STACK_SIZE,
             path, argv, envp, &auxvals);
+
+    free_string_array(envp);
+    envp = NULL;
 
     process_stop_all_threads();
 

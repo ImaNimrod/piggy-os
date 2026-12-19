@@ -26,7 +26,7 @@ void scheduler_dequeue(struct thread* thread);
 void scheduler_enqueue(struct thread* thread);
 void scheduler_handle_preemption(struct registers* r);
 void scheduler_prepare_wait(struct thread* thread, bool interruptable);
-int scheduler_sleep(struct thread* thread, uint64_t duration_ns);
+int scheduler_sleep(uint64_t duration_ns);
 [[noreturn]] void scheduler_thread_exit(void);
 bool scheduler_wakeup(struct thread* thread, int wakeup_reason);
 int scheduler_yield(void);

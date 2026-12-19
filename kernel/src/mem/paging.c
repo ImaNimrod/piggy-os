@@ -25,7 +25,6 @@ extern size_t data_start_addr[], data_end_addr[];
 
 struct pagemap* kernel_pagemap;
 
-static bool is_1gb_page_supported;
 static bool pat_supported;
 static struct slab_cache* pagemap_cache;
 
@@ -49,16 +48,31 @@ static void destroy_levels_recursive(uint64_t* level, size_t start, size_t end, 
             continue;
         }
 
-        if (level[i] & PTE_SIZE) {
-            if (depth == 2) {
-                pmm_free((uintptr_t) level - HIGH_VMA, PAGE_SIZE_2MB / PAGE_SIZE_4KB);
-            }
+        if ((level[i] & PTE_SIZE) && depth == 2) {
+            continue;
         }
 
         destroy_levels_recursive((uint64_t*) ((level[i] & ~PTE_FLAG_MASK) + HIGH_VMA), 0, 512, depth - 1);
     }
 
     pmm_free((uintptr_t) level - HIGH_VMA, 1);
+}
+
+static void map_kernel_section(uintptr_t start, uintptr_t end, uint64_t flags, uintptr_t virtual_base, uintptr_t physical_base) {
+    uintptr_t vaddr = ALIGN_DOWN(start, PAGE_SIZE_4KB);
+    uintptr_t end_aligned = ALIGN_UP(end, PAGE_SIZE_4KB);
+    uintptr_t paddr = vaddr - virtual_base + physical_base;
+
+    while (vaddr < end_aligned) {
+        page_size_t page_size = PAGE_SIZE_4KB;
+        if (!(vaddr % PAGE_SIZE_2MB) && !(paddr % PAGE_SIZE_2MB) && end_aligned - vaddr >= PAGE_SIZE_2MB) {
+            page_size = PAGE_SIZE_2MB;
+        }
+
+        pagemap_map(kernel_pagemap, vaddr, paddr, flags, page_size);
+        vaddr += page_size;
+        paddr += page_size;
+    }
 }
 
 static void general_protection_fault_handler(struct registers* r, void* arg) {
@@ -100,7 +114,8 @@ static void page_fault_handler(struct registers* r, void* arg) {
             r->rax = -EFAULT;
         } else {
             if (r->cs == USER_CODE_SEGMENT) {
-                kpanic(r, true, "fatal user page fault at address: 0x%016lx\n", fault_addr);
+                klog("[paging] fatal user page fault in process %d thread %d at address: 0x%016lx\n",
+                        current_thread->process->pid, current_thread->tid, fault_addr);
                 signal_send_thread(current_thread, SIGSEGV);
             } else {
                 kpanic(r, true, "fatal kernel page fault at address: 0x%016lx\n", fault_addr);
@@ -198,20 +213,6 @@ void pagemap_map(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, uint
     }
 
     uint64_t* pml3 = (uint64_t*) ((pml4[pml4_index] & ~PTE_FLAG_MASK) + HIGH_VMA);
-
-    if (size == PAGE_SIZE_1GB) {
-        if (is_1gb_page_supported) {
-            pml3[pml3_index] = paddr | flags | PTE_SIZE;
-        } else {
-            for (size_t i = 0; i < PAGE_SIZE_1GB; i += PAGE_SIZE_2MB) {
-                pagemap_map(pagemap, vaddr + i, paddr + i, flags, PAGE_SIZE_2MB);
-            }
-        }
-
-        spinlock_release(&pagemap->lock);
-        return;
-    }
-
     if (!(pml3[pml3_index] & PTE_PRESENT)) {
         pml3[pml3_index] = pmm_alloc_zero(1) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
     }
@@ -259,13 +260,6 @@ bool pagemap_unmap(struct pagemap* pagemap, uintptr_t vaddr, page_size_t* out_si
         goto end;
     }
 
-    if (pml3[pml3_index] & PTE_SIZE) {
-        pml3[pml3_index] = 0;
-        *out_size = PAGE_SIZE_1GB;
-        ret = true;
-        goto end;
-    }
-
     uint64_t* pml2 = (uint64_t*) ((pml3[pml3_index] & ~PTE_FLAG_MASK) + HIGH_VMA);
     if (!(pml2[pml2_index] & PTE_PRESENT)) {
         goto end;
@@ -308,12 +302,6 @@ bool pagemap_remap(struct pagemap* pagemap, uintptr_t vaddr, uint64_t flags) {
         goto end;
     }
 
-    if (pml3[pml3_index] & PTE_SIZE) {
-        pml3[pml3_index] = (pml3[pml3_index] & ~PTE_FLAG_MASK) | (flags & PTE_FLAG_MASK);
-        ret = true;
-        goto end;
-    }
-
     uint64_t* pml2 = (uint64_t*) ((pml3[pml3_index] & ~PTE_FLAG_MASK) + HIGH_VMA);
     if (!(pml2[pml2_index] & PTE_PRESENT)) {
         goto end;
@@ -334,18 +322,17 @@ end:
     return ret;
 }
 
-void pagemap_map_range(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, size_t length, uint64_t flags) {
-    if (vaddr % PAGE_SIZE_4KB || paddr % PAGE_SIZE_4KB || length % PAGE_SIZE_4KB) {
+void pagemap_map_range(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, size_t length, uint64_t flags, page_size_t page_size) {
+    if (vaddr % page_size || paddr % page_size || length % page_size) {
         kpanic(NULL, true, "unaligned arguments to pagemap_map_range");
     }
 
-    size_t page_count = length / PAGE_SIZE_4KB;
+    size_t page_count = length / page_size;
 
     for (size_t i = 0; i < page_count; i++) {
-        pagemap_map(pagemap, vaddr, paddr, flags, PAGE_SIZE_4KB);
-
-        vaddr += PAGE_SIZE_4KB;
-        paddr += PAGE_SIZE_4KB;
+        pagemap_map(pagemap, vaddr, paddr, flags, page_size);
+        vaddr += page_size;
+        paddr += page_size;
     }
 }
 
@@ -354,12 +341,16 @@ bool pagemap_unmap_range(struct pagemap* pagemap, uintptr_t vaddr, size_t length
         kpanic(NULL, true, "unaligned arguments to pagemap_unmap_range");
     }
 
-    size_t page_count = length / PAGE_SIZE_4KB;
-    page_size_t page_size = PAGE_SIZE_4KB;
+    while (length) {
+        page_size_t page_size = PAGE_SIZE_4KB;
+        if (!pagemap_unmap(pagemap, vaddr, &page_size)) {
+            return false;
+        }
 
-    for (size_t i = 0; i < page_count; i++) {
-        pagemap_unmap(pagemap, vaddr, &page_size);
-        vaddr += page_size;
+        size_t step = MIN((size_t) page_size, length);
+
+        vaddr += step;
+        length -= step;
     }
 
     return true;
@@ -382,12 +373,6 @@ uint64_t pagemap_get_mapping(struct pagemap* pagemap, uintptr_t vaddr, page_size
 
     uint64_t* pml3 = (uint64_t*) ((pml4[pml4_index] & ~PTE_FLAG_MASK) + HIGH_VMA);
     if (!(pml3[pml3_index] & PTE_PRESENT)) {
-        goto end;
-    }
-
-    if (pml3[pml3_index] & PTE_SIZE) {
-        ret = pml3[pml3_index];
-        *out_size = PAGE_SIZE_1GB;
         goto end;
     }
 
@@ -414,13 +399,6 @@ end:
 void paging_init(void) {
     uint32_t edx, unused;
 
-    if (cpuid_extended_max_leaf() >= 0x80000001) {
-        cpuid(0x80000001, 0, &unused, &unused, &unused, &edx);
-        if (edx & (1 << 26)) {
-            is_1gb_page_supported = true;
-        }
-    }
-
     cpuid(1, 0, &unused, &unused, &unused, &edx);
     if (edx & (1 << 16)) {
         pat_supported = true;
@@ -443,8 +421,6 @@ void paging_init(void) {
 
     spinlock_init(&kernel_pagemap->lock);
 
-    uintptr_t paddr = 0;
-
     struct limine_memmap_response* memmap_response = memmap_request.response;
 
     for (size_t i = 0; i < memmap_response->entry_count; i++) {
@@ -464,35 +440,30 @@ void paging_init(void) {
                 continue;
         }
 
-        paddr = ALIGN_DOWN(memmap_entry->base, PAGE_SIZE_4KB);
-        pagemap_map_range(kernel_pagemap, paddr + HIGH_VMA, paddr, ALIGN_UP(memmap_entry->length, PAGE_SIZE_4KB), flags);
+        uintptr_t paddr = ALIGN_DOWN(memmap_entry->base, PAGE_SIZE_4KB);
+        uintptr_t vaddr = paddr + HIGH_VMA;
+        size_t length = ALIGN_UP(memmap_entry->length, PAGE_SIZE_4KB);
+        page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
+
+        pagemap_map_range(kernel_pagemap, vaddr, paddr, length, flags, page_size);
     }
 
     struct limine_executable_address_response* kernel_address_response = executable_address_request.response;
 
-    uintptr_t text_start = ALIGN_DOWN((uintptr_t) text_start_addr, PAGE_SIZE_4KB);
-    uintptr_t text_end = ALIGN_UP((uintptr_t) text_end_addr, PAGE_SIZE_4KB);
+    map_kernel_section((uintptr_t) text_start_addr, (uintptr_t) text_end_addr,
+            PTE_PRESENT | PTE_GLOBAL,
+            kernel_address_response->virtual_base,
+            kernel_address_response->physical_base);
 
-    uintptr_t rodata_start = ALIGN_DOWN((uintptr_t) rodata_start_addr, PAGE_SIZE_4KB);
-    uintptr_t rodata_end = ALIGN_UP((uintptr_t) rodata_end_addr, PAGE_SIZE_4KB);
+    map_kernel_section((uintptr_t) rodata_start_addr, (uintptr_t) rodata_end_addr,
+            PTE_PRESENT | PTE_GLOBAL | PTE_NX,
+            kernel_address_response->virtual_base,
+            kernel_address_response->physical_base);
 
-    uintptr_t data_start = ALIGN_DOWN((uintptr_t) data_start_addr, PAGE_SIZE_4KB);
-    uintptr_t data_end = ALIGN_UP((uintptr_t) data_end_addr, PAGE_SIZE_4KB);
-
-    pagemap_map_range(kernel_pagemap,
-            text_start, text_start - kernel_address_response->virtual_base + kernel_address_response->physical_base,
-            text_end - text_start,
-            PTE_PRESENT | PTE_GLOBAL);
-
-    pagemap_map_range(kernel_pagemap,
-            rodata_start, rodata_start - kernel_address_response->virtual_base + kernel_address_response->physical_base,
-            rodata_end - rodata_start,
-            PTE_PRESENT | PTE_GLOBAL | PTE_NX);
-
-    pagemap_map_range(kernel_pagemap,
-            data_start, data_start - kernel_address_response->virtual_base + kernel_address_response->physical_base,
-            data_end - data_start,
-            PTE_PRESENT | PTE_WRITABLE | PTE_GLOBAL | PTE_NX);
+    map_kernel_section((uintptr_t) data_start_addr, (uintptr_t) data_end_addr,
+            PTE_PRESENT | PTE_WRITABLE | PTE_GLOBAL | PTE_NX,
+            kernel_address_response->virtual_base,
+            kernel_address_response->physical_base);
 
     pagemap_load(kernel_pagemap);
 

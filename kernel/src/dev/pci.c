@@ -144,13 +144,13 @@ static void legacy_write(uint16_t segment, uint8_t bus, uint8_t slot, uint8_t fu
     switch (access_size) {
         case 1:
             outb(PCI_CONFIG_DATA_PORT + (offset & 3), value);
-            break;
+            return;
         case 2:
             outw(PCI_CONFIG_DATA_PORT + (offset & 2), value);
-            break;
+            return;
         case 4:
             outl(PCI_CONFIG_DATA_PORT, value);
-            break;
+            return;
     }
 
     kpanic(NULL, false, "invalid PCI access size");
@@ -282,14 +282,21 @@ bool pci_map_bar(struct pci_bar* bar) {
         return false;
     }
 
-    pmm_reserve_mmio_space(bar->addr, DIV_CEIL(bar->len, PAGE_SIZE_4KB));
+    uintptr_t paddr = ALIGN_DOWN(bar->addr, PAGE_SIZE_4KB);
+    uintptr_t vaddr = paddr + HIGH_VMA;
+    size_t length = ALIGN_UP((bar->addr - paddr) + bar->len, PAGE_SIZE_4KB);
+
+    pmm_reserve_mmio_space(paddr, DIV_CEIL(length, PAGE_SIZE_4KB));
 
     uint64_t flags = PTE_PRESENT | PTE_WRITABLE | PTE_NX;
     if (!bar->mmio_prefetchable) {
         flags |= PTE_CACHE_DISABLE;
     }
 
-    pagemap_map_range(kernel_pagemap, bar->addr + HIGH_VMA, bar->addr, ALIGN_UP(bar->len, PAGE_SIZE_4KB), flags);
+    page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
+
+    pagemap_map_range(kernel_pagemap, vaddr, paddr, length, flags, page_size);
+
     return true;
 }
 
@@ -460,11 +467,16 @@ void pci_init(void) {
         for (size_t i = 0; i < mcfg_entry_count; i++) {
             entry = &mcfg_entries[i];
 
-            size_t ecam_size = (entry->end_bus - entry->start_bus + 1) * 32 * 8 * 4096;
+            uintptr_t paddr = ALIGN_DOWN(entry->address, PAGE_SIZE_4KB);
+            uintptr_t vaddr = paddr + HIGH_VMA;
+            size_t length = (entry->end_bus - entry->start_bus + 1) * 32 * 8 * 4096;
 
-            pmm_reserve_mmio_space(entry->address, DIV_CEIL(ecam_size, PAGE_SIZE_4KB));
-            pagemap_map_range(kernel_pagemap, entry->address + HIGH_VMA, entry->address, ecam_size,
-                    PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX);
+            pmm_reserve_mmio_space(paddr, DIV_CEIL(length, PAGE_SIZE_4KB));
+
+            page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
+
+            pagemap_map_range(kernel_pagemap, vaddr, paddr, length,
+                    PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, page_size);
 
             for (uint16_t bus = entry->start_bus; bus <= entry->end_bus; bus++) {
                 enumerate_bus(entry->segment, bus);

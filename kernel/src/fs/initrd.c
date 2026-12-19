@@ -47,6 +47,8 @@ struct tar_header {
     char padding[12];
 };
 
+static_assert(sizeof(struct tar_header) == TAR_BLOCK_SIZE);
+
 static inline uint64_t oct2int(const char* str, size_t len) {
     uint64_t value = 0;
     while (*str != '\0' && len > 0) {

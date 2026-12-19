@@ -29,7 +29,6 @@ void sys_recv(struct registers* r) {
     }
 
     struct socket_node* socket = (struct socket_node*) file->node;
-
     ret = socket->sockops->recv(socket, buf, count, addr, addr_len);
 
 end:

@@ -72,10 +72,9 @@ void sys_readlink(struct registers* r) {
 
             node->ops->unlock(node);
             VFS_NODE_UNREF(node);
-
-            file_cleanup_dirfd(dirfile, dirnode);
         }
 
+        file_cleanup_dirfd(dirfile, dirnode);
 end:
         kfree(kpath);
         r->rax = ret;

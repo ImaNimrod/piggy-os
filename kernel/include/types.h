@@ -17,7 +17,7 @@ typedef long ssize_t;
 
 typedef unsigned int dev_t;
 typedef unsigned long ino_t;
-typedef int mode_t;
+typedef unsigned int mode_t;
 typedef unsigned long nlink_t;
 
 typedef long blksize_t;

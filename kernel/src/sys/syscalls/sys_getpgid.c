@@ -13,13 +13,12 @@ void sys_getpgid(struct registers* r) {
         r->rax = current_process->group->pgid;
     } else {
         struct process* target = process_find(pid);
-
-        if (target) {
-            r->rax = target->group->pgid;
-        } else {
+        if (!target) {
             r->rax = -ESRCH;
+            return;
         }
 
+        r->rax = target->group->pgid;
         PROCESS_UNREF(target);
     }
 }

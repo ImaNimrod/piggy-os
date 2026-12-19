@@ -169,10 +169,11 @@ uintptr_t __stack_chk_guard = 0x67ab1cf19aef1049;
     acpi_early_init();
     ioapic_init();
 
+    timer_init();
+
     acpi_pm_timer_init();
     hpet_init();
 
-    timer_init();
     vmm_init();
     process_init();
 

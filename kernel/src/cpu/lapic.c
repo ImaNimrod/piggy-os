@@ -155,13 +155,14 @@ void lapic_bsp_init(bool have_x2apic) {
     }
 
     use_x2apic = have_x2apic;
-
-    uint32_t ecx, edx, unused;
-    cpuid(1, 0, &unused, &unused, &ecx, &unused);
-    cpuid(0x80000007, 0, &unused, &unused, &unused, &edx);
 }
 
 void lapic_percpu_init(void) {
+    // Use the same lapic base address mapping for all cpus
+    if (this_cpu()->lapic_id != bsp_lapic_id) {
+        wrmsr(MSR_IA32_APIC_BASE, lapic_base_addr | (rdmsr(MSR_IA32_APIC_BASE) & 0xfff));
+    }
+
     lapic_write(LAPIC_REG_SIVR, lapic_read(LAPIC_REG_SIVR) | (1 << 8));
     lapic_write(LAPIC_REG_TPR, 0);
 

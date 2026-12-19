@@ -104,6 +104,14 @@ end:
     return error;
 }
 
+void vfs_close(struct vfs_node* node, int flags) {
+    if (node->ops->close) {
+        node->ops->lock(node);
+        node->ops->close(node, flags);
+        node->ops->unlock(node);
+    }
+}
+
 int vfs_create(struct vfs_node* reference, const char* path, vfs_type_t type, struct vfs_node** result) {
     char* component = kmallocz(strlen(path) + 1);
     if (unlikely(!component)) {
@@ -137,6 +145,40 @@ cleanup_parent:
 
 cleanup:
     kfree(component);
+    return error;
+}
+
+int vfs_link(struct vfs_node* dest_reference, const char* dest_path, struct vfs_node* link_reference, const char* link_path) {
+    struct vfs_node* dest_node;
+
+    int error = vfs_lookup(dest_reference, dest_path, 0, NULL, &dest_node);
+    if (error < 0) {
+        return error;
+    }
+
+    char* component = kmallocz(strlen(link_path) + 1);
+    if (unlikely(!component)) {
+        error = -ENOMEM;
+        goto cleanup;
+    }
+
+    struct vfs_node* parent;
+
+    error = vfs_lookup(link_reference, link_path, VFS_LOOKUP_FLAG_PARENT, component, &parent);
+    if (error < 0) {
+        kfree(component);
+        goto cleanup;
+    }
+
+    error = parent->ops->link(parent, component, dest_node);
+
+    parent->ops->unlock(parent);
+    VFS_NODE_UNREF(parent);
+
+cleanup:
+    dest_node->ops->unlock(dest_node);
+    VFS_NODE_UNREF(dest_node);
+
     return error;
 }
 
@@ -320,6 +362,31 @@ int vfs_lookup(struct vfs_node* reference, const char* path, int flags, char* la
     return error;
 }
 
+int vfs_open(struct vfs_node* reference, const char* path, int flags, struct vfs_node** ret) {
+    struct vfs_node* tmp = NULL;
+
+    int error = vfs_lookup(reference, path, 0, NULL, &tmp);
+    if (error < 0) {
+        return error;
+    }
+
+    struct vfs_node* new = tmp;
+
+    if (new->ops->open) {
+        error = new->ops->open(&new, flags);
+    }
+
+    tmp->ops->unlock(tmp);
+
+    if (error < 0) {
+        VFS_NODE_UNREF(tmp);
+    } else {
+        *ret = new != tmp ? new : tmp;
+    }
+
+    return error;
+}
+
 int vfs_rename(struct vfs_node* src_reference, const char* src_path, struct vfs_node* dest_reference, const char* dest_path) {
     char* src_component = kmallocz(strlen(src_path) + 1);
     if (unlikely(!src_component)) {
@@ -385,40 +452,6 @@ cleanup_nodes:
 cleanup_components:
     kfree(src_component);
     kfree(dest_component);
-
-    return error;
-}
-
-int vfs_link(struct vfs_node* dest_reference, const char* dest_path, struct vfs_node* link_reference, const char* link_path) {
-    struct vfs_node* dest_node;
-
-    int error = vfs_lookup(dest_reference, dest_path, 0, NULL, &dest_node);
-    if (error < 0) {
-        return error;
-    }
-
-    char* component = kmallocz(strlen(link_path) + 1);
-    if (unlikely(!component)) {
-        error = -ENOMEM;
-        goto cleanup;
-    }
-
-    struct vfs_node* parent;
-
-    error = vfs_lookup(link_reference, link_path, VFS_LOOKUP_FLAG_PARENT, component, &parent);
-    if (error < 0) {
-        kfree(component);
-        goto cleanup;
-    }
-
-    error = parent->ops->link(parent, component, dest_node);
-
-    parent->ops->unlock(parent);
-    VFS_NODE_UNREF(parent);
-
-cleanup:
-    dest_node->ops->unlock(dest_node);
-    VFS_NODE_UNREF(dest_node);
 
     return error;
 }

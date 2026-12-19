@@ -37,7 +37,7 @@ void sys_getsockname(struct registers* r) {
         goto end;
     }
 
-    ssize_t actual_len = socket->sockops->getpeername(socket, (struct sockaddr*) &kaddr, max_addr_len);
+    ssize_t actual_len = socket->sockops->getsockname(socket, (struct sockaddr*) &kaddr, max_addr_len);
     if (actual_len < 0) {
         ret = actual_len;
         goto end;

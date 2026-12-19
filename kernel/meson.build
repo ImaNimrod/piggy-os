@@ -69,7 +69,9 @@ kernel_sources = files(
   'src/cpu/tsc.c',
 
   'src/dev/acpi/acpi.c',
+  'src/dev/acpi/ec.c',
   'src/dev/acpi/pm_timer.c',
+  'src/dev/acpi/power.c',
   'src/dev/acpi/uacpi_kernel_api.c',
 
   'src/dev/block/ahci/controller.c',
@@ -150,7 +152,7 @@ kernel_sources = files(
   'src/sys/syscalls/sys_ioctl.c',
   'src/sys/syscalls/sys_kill.c',
   'src/sys/syscalls/sys_link.c',
-  'src/sys/syscalls/sys_mkdir.c',
+  'src/sys/syscalls/sys_mknod.c',
   'src/sys/syscalls/sys_mmap.c',
   'src/sys/syscalls/sys_mount.c',
   'src/sys/syscalls/sys_mprotect.c',
@@ -209,6 +211,7 @@ kernel_sources = files(
   'src/utils/mutex.c',
   'src/utils/random.c',
   'src/utils/semaphore.c',
+  'src/utils/seqlock.c',
   'src/utils/spinlock.c',
   'src/utils/string.c',
   'src/utils/usercopy.c',

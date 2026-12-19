@@ -1,11 +1,84 @@
 #include <dev/ps2.h>
+#include <sys/timer.h>
 #include <uacpi/resources.h>
 #include <uacpi/utilities.h>
-#include <utils/cmdline.h>
 #include <utils/log.h>
-#include <utils/macros.h>
 
 #include "definitions.h"
+
+enum {
+    PS2_DEVICE_KEYBOARD,
+    PS2_DEVICE_MOUSE,
+};
+
+static bool have_keyboard;
+static bool have_mouse;
+static uint8_t keyboard_irq;
+static uint8_t mouse_irq;
+
+static uacpi_iteration_decision resource_iterator(void* user, uacpi_resource* resource) {
+    if (!resource) {
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+
+    uacpi_u8 irq;
+
+    switch (resource->type) {
+        case UACPI_RESOURCE_TYPE_IRQ:
+            irq = resource->irq.irqs[0];
+            break;
+        case UACPI_RESOURCE_TYPE_EXTENDED_IRQ:
+            irq = resource->extended_irq.irqs[0];
+            break;
+        default:
+            return UACPI_ITERATION_DECISION_NEXT_PEER;
+    }
+
+    long device = (long) user;
+    if (device == PS2_DEVICE_KEYBOARD) {
+        keyboard_irq = irq;
+    } else if (device == PS2_DEVICE_MOUSE) {
+        mouse_irq = irq;
+    }
+
+    return UACPI_ITERATION_DECISION_NEXT_PEER;
+}
+
+static void ps2_keyboard_init(uacpi_namespace_node* node, uacpi_namespace_node_info* info, const uacpi_char* path) {
+    (void) info;
+    (void) path;
+
+    uacpi_resources* resources;
+
+    uacpi_status ret = uacpi_get_current_resources(node, &resources);
+    if (uacpi_unlikely_error(ret)) {
+        klog("[ps2] unable to retrieve PS/2 device ACPI resources: %s\n", uacpi_status_to_string(ret));
+        return;
+    }
+
+    have_keyboard = true;
+
+    uacpi_for_each_resource(resources, resource_iterator, (void*) PS2_DEVICE_KEYBOARD);
+    uacpi_free_resources(resources);
+}
+
+static void ps2_mouse_init(uacpi_namespace_node* node, uacpi_namespace_node_info* info, const uacpi_char* path) {
+    (void) info;
+    (void) path;
+
+    uacpi_resources* resources;
+
+    uacpi_status ret = uacpi_get_current_resources(node, &resources);
+    if (uacpi_unlikely_error(ret)) {
+        klog("[ps2] unable to retrieve PS/2 device ACPI resources: %s\n", uacpi_status_to_string(ret));
+        return;
+    }
+
+    have_mouse = true;
+
+    uacpi_for_each_resource(resources, resource_iterator, (void*) PS2_DEVICE_MOUSE);
+    uacpi_free_resources(resources);
+}
 
 static const uacpi_char* ps2_keyboard_pnp_ids[] = {
     "PNP0300", "PNP0301", "PNP0302","PNP0303",
@@ -29,121 +102,181 @@ static const uacpi_char* ps2_mouse_pnp_ids[] = {
     UACPI_NULL,
 };
 
-enum {
-    PS2_DEVICE_KEYBOARD,
-    PS2_DEVICE_MOUSE,
+struct acpi_driver ps2_keyboard_driver = {
+    .init = ps2_keyboard_init,
+    .name = "PS/2 Keyboard",
+    .pnp_ids = ps2_keyboard_pnp_ids,
 };
 
-static int keyboard_irq = -1;
-static int mouse_irq = -1;
+struct acpi_driver ps2_mouse_driver = {
+    .init = ps2_mouse_init,
+    .name = "PS/2 Mouse",
+    .pnp_ids = ps2_mouse_pnp_ids,
+};
 
-uint8_t send_device_command(uint8_t command, bool second_port) {
-    uint8_t res;
+bool read_data(uint8_t* data) {
+    uint64_t deadline = timer_ns_since_boot() + MS_TO_NS(PS2_TIMEOUT_MS);
+    while (timer_ns_since_boot() < deadline) {
+        if (inb(PS2_STATUS_PORT) & PS2_STATUS_OBF) {
+            *data = inb(PS2_DATA_PORT);
+            return true;
+        }
+
+        timer_wait_ns(MS_TO_NS(1));
+    }
+
+    return false;
+}
+
+bool write_command(uint8_t command) {
+    uint64_t deadline = timer_ns_since_boot() + MS_TO_NS(PS2_TIMEOUT_MS);
+    while (timer_ns_since_boot() < deadline) {
+        if (!(inb(PS2_STATUS_PORT) & PS2_STATUS_IBF)) {
+            outb(PS2_COMMAND_PORT, command);
+            return true;
+        }
+
+        timer_wait_ns(MS_TO_NS(1));
+    }
+
+    return false;
+}
+
+bool write_data(uint8_t data) {
+    uint64_t deadline = timer_ns_since_boot() + MS_TO_NS(PS2_TIMEOUT_MS);
+    while (timer_ns_since_boot() < deadline) {
+        if (!(inb(PS2_STATUS_PORT) & PS2_STATUS_IBF)) {
+            outb(PS2_DATA_PORT, data);
+            return true;
+        }
+
+        timer_wait_ns(MS_TO_NS(1));
+    }
+
+    return false;
+}
+
+bool write_device_command(uint8_t command, bool second_port, uint8_t* ret) {
+    uint8_t response;
 
     for (int i = 0; i < 3; i++) {
-        if (second_port) {
-            send_command(PS2_COMMAND_SEND_TO_SECOND_PORT);
+        if (second_port && !write_command(PS2_COMMAND_SEND_TO_SECOND_PORT)) {
+            return false;
+        }
+        if (!write_data(command)) {
+            return false;
         }
 
-        send_data(command);
+        if (!read_data(&response)) {
+            return false;
+        }
 
-        res = read_data();
-        if (res != 0xfe) {
-            return res;
+        if (response == PS2_DEVICE_ACK) {
+            *ret = response;
+            return true;
+        }
+
+        if (response != PS2_DEVICE_RESEND) {
+            return false;
         }
     }
 
-    return res;
+    return false;
 }
 
-uint8_t send_device_command_with_data(uint8_t command, uint8_t data, bool second_port) {
-    uint8_t res;
+bool write_device_command_with_data(uint8_t command, uint8_t data, bool second_port, uint8_t* ret) {
+    uint8_t response;
 
     for (int i = 0; i < 3; i++) {
-        if (second_port) {
-            send_command(PS2_COMMAND_SEND_TO_SECOND_PORT);
+        if (second_port && !write_command(PS2_COMMAND_SEND_TO_SECOND_PORT)) {
+            return false;
+        }
+        if (!write_data(command)) {
+            return false;
         }
 
-        send_data(command);
-
-        if (second_port) {
-            send_command(PS2_COMMAND_SEND_TO_SECOND_PORT);
+        if (!read_data(&response)) {
+            return false;
         }
 
-        send_data(data);
+        if (response == PS2_DEVICE_RESEND) {
+            continue;
+        }
 
-        res = read_data();
-        if (res != 0xfe) {
-            return res;
+        if (response != PS2_DEVICE_ACK) {
+            return false;
+        }
+
+        if (second_port && !write_command(PS2_COMMAND_SEND_TO_SECOND_PORT)) {
+            return false;
+        }
+        if (!write_data(data)) {
+            return false;
+        }
+
+        if (!read_data(&response)) {
+            return false;
+        }
+
+        if (response == PS2_DEVICE_ACK) {
+            *ret = response;
+            return true;
+        }
+
+        if (response != PS2_DEVICE_RESEND) {
+            return false;
         }
     }
 
-    return res;
-}
-
-static uacpi_iteration_decision resource_iterator_decision(void* user, uacpi_resource* resource) {
-    if (resource == NULL) {
-        return UACPI_ITERATION_DECISION_BREAK;
-    }
-
-    long device = (long) user;
-
-    if (resource->type == UACPI_RESOURCE_TYPE_IRQ) {
-        uacpi_u8 irq = resource->irq.irqs[0];
-
-        if (device == PS2_DEVICE_KEYBOARD) {
-            keyboard_irq = irq;
-        } else if (device == PS2_DEVICE_MOUSE) {
-            mouse_irq = irq;
-        }
-
-        return UACPI_ITERATION_DECISION_BREAK;
-    }
-
-    return UACPI_ITERATION_DECISION_NEXT_PEER;
-}
-
-static uacpi_iteration_decision match_ps2_device(void* user, uacpi_namespace_node* node, uacpi_u32) {
-    uacpi_resources* resources;
-
-    uacpi_status ret = uacpi_get_current_resources(node, &resources);
-    if (uacpi_unlikely_error(ret)) {
-        klog("[ps2] unable to retrieve PS/2 device ACPI resources: %s\n", uacpi_status_to_string(ret));
-        return UACPI_ITERATION_DECISION_NEXT_PEER;
-    }
-
-    uacpi_for_each_resource(resources, resource_iterator_decision, user);
-
-    uacpi_free_resources(resources);
-    return UACPI_ITERATION_DECISION_CONTINUE;
+    return false;
 }
 
 void ps2_init(void) {
-    bool brokenps2 = cmdline_get("brokenps2");
-    if (brokenps2) {
-        keyboard_irq = PS2_KEYBOARD_ISA_IRQ;
-        mouse_irq = PS2_MOUSE_ISA_IRQ;
-    } else {
-        uacpi_find_devices_at(uacpi_namespace_root(), ps2_keyboard_pnp_ids, match_ps2_device, (void*) PS2_DEVICE_KEYBOARD);
-        uacpi_find_devices_at(uacpi_namespace_root(), ps2_mouse_pnp_ids, match_ps2_device, (void*) PS2_DEVICE_MOUSE);
+    if (!have_keyboard && !have_mouse) {
+        return;
     }
 
-    send_command(PS2_COMMAND_DISABLE_PORT1);
-    send_command(PS2_COMMAND_DISABLE_PORT2);
+    if (have_keyboard) {
+        if (!write_command(PS2_COMMAND_DISABLE_PORT1)) {
+            klog("[ps2] failed to disable port 1\n");
+            return;
+        }
+    }
+    if (have_mouse) {
+        if (!write_command(PS2_COMMAND_DISABLE_PORT2)) {
+            klog("[ps2] failed to disable port 2\n");
+            return;
+        }
+    }
 
     flush();
 
-    if (keyboard_irq != -1) {
-        send_command(PS2_COMMAND_ENABLE_PORT1);
-
-        send_device_command(PS2_DEVICE_COMMAND_ENABLE_SCANNING, false);
-        keyboard_init((uint8_t) keyboard_irq);
+    if (!write_command(PS2_COMMAND_SELF_TEST)) {
+        klog("[ps2] failed to perform controller self-test\n");
+        return;
     }
 
-    if (mouse_irq != -1) {
-        send_command(PS2_COMMAND_ENABLE_PORT2);
+    uint8_t result;
+    if (!read_data(&result) || result != 0x55) {
+        klog("[ps2] controller self-test failed\n");
+        return;
+    }
 
-        send_device_command(PS2_DEVICE_COMMAND_ENABLE_SCANNING, true);
-        mouse_init((uint8_t) mouse_irq);
+    if (have_keyboard) {
+        if (!write_command(PS2_COMMAND_ENABLE_PORT1)) {
+            klog("[ps2] failed to enable port 1\n");
+            return;
+        }
+
+        keyboard_init(keyboard_irq);
+    }
+
+    if (have_mouse) {
+        if (!write_command(PS2_COMMAND_ENABLE_PORT2)) {
+            klog("[ps2] failed to enable port 2\n");
+            return;
+        }
+
+        mouse_init(mouse_irq);
     }
 }

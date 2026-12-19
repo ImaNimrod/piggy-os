@@ -159,7 +159,9 @@ static void process_scancode(uint8_t scancode) {
     }
 
     if (new_led_state != led_state) {
-        send_device_command_with_data(PS2_KEYBOARD_COMMAND_SET_LEDS, new_led_state, false);
+        uint8_t unused;
+        write_device_command_with_data(PS2_DEVICE_COMMAND_SET_LEDS, new_led_state, false, &unused);
+
         led_state = new_led_state;
     }
 

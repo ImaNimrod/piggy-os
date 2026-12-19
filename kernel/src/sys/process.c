@@ -337,6 +337,22 @@ void process_create_init(void) {
 void process_destroy(struct process* process) {
     hashmap_remove(processes, &process->pid, sizeof(pid_t));
 
+    if (process->parent) {
+        struct process* parent = process->parent;
+        mutex_acquire(&parent->mutex);
+
+        struct process** link = &parent->children;
+        while (*link && *link != process) {
+            link = &(*link)->sibling_next;
+        }
+        if (*link == process) {
+            *link = process->sibling_next;
+        }
+
+        process->parent = process->sibling_next = NULL;
+        mutex_release(&parent->mutex);
+    }
+
     if (process->prev) {
         process->prev->next = process->next;
     } else {
@@ -384,7 +400,7 @@ void process_destroy(struct process* process) {
 struct process* process_find(pid_t pid) {
     mutex_acquire(&processes_mutex);
 
-    struct process* process;
+    struct process* process = NULL;
     if (hashmap_get(processes, &pid, sizeof(pid_t), (void**) &process)) {
         PROCESS_REF(process);
     }
@@ -510,6 +526,10 @@ void process_stop_all_threads(void) {
     }
 
     spinlock_release(&current_process->thread_list_lock);
+
+    while (atomic_load_explicit(&current_process->running_thread_count, memory_order_acquire) > 1) {
+        scheduler_yield();
+    }
 }
 
 void process_zombify(void) {
@@ -677,6 +697,13 @@ struct thread* thread_create_kernel(uintptr_t entry, void* arg) {
     thread->registers.rflags = 0x202;
     thread->registers.ss = KERNEL_DATA_SEGMENT;
     thread->registers.rsp = thread->kernel_stack;
+
+    // Signals
+    spinlock_init(&thread->signal_lock);
+    thread->pending_signals = thread->signal_mask = 0;
+    thread->signal_stack.ss_flags = SS_DISABLE;
+
+    thread->usercopy_registers = NULL;
     
     PROCESS_REF(kernel_process);
 
@@ -727,6 +754,8 @@ struct thread* thread_create_user(struct process* process, uintptr_t entry, uint
     spinlock_init(&thread->signal_lock);
     thread->pending_signals = thread->signal_mask = 0;
     thread->signal_stack.ss_flags = SS_DISABLE;
+
+    thread->usercopy_registers = NULL;
 
     PROCESS_REF(process);
 
@@ -792,6 +821,8 @@ struct thread* thread_fork(struct process* process, struct thread* old_thread, s
     new_thread->signal_stack.ss_flags &= ~SS_ONSTACK;
 
     spinlock_release(&old_thread->signal_lock);
+
+    new_thread->usercopy_registers = NULL;
 
     PROCESS_REF(process);
 

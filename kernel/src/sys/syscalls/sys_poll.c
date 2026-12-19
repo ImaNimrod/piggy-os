@@ -64,16 +64,35 @@ void sys_poll(struct registers* r) {
         spinlock_release(&current_thread->signal_lock);
     }
 
+
+    struct file** poll_files = NULL;
+
     struct poll_table pt;
+    bool poll_table_initialized = false;
+
+    if (nfds != 0) {
+        poll_files = kmalloc(sizeof(struct file*) * nfds);
+        if (!poll_files) {
+            ret = -ENOMEM;
+            goto end;
+        }
+
+        for (nfds_t i = 0; i < nfds; i++) {
+            poll_files[i] = file_get(current_process, kfds[i].fd);
+        }
+    }
+
     if ((ret = poll_table_init(&pt)) < 0) {
         goto end;
     }
+
+    poll_table_initialized = true;
 
     int ready = 0;
 
     for (;;) {
         for (nfds_t i = 0; i < nfds; i++) {
-            struct file* file = file_get(current_process, kfds[i].fd);
+            struct file* file = poll_files[i];
             if (!file) {
                 kfds[i].revents = POLLNVAL;
                 ready++;
@@ -118,7 +137,19 @@ void sys_poll(struct registers* r) {
 end:
     r->rax = ret;
 
-    poll_table_deinit(&pt);
+    if (poll_table_initialized) {
+        poll_table_deinit(&pt);
+    }
+
+    if (poll_files) {
+        for (nfds_t i = 0; i < nfds; i++) {
+            if (poll_files[i]) {
+                file_release(poll_files[i]);
+            }
+        }
+
+        kfree(poll_files);
+    }
 
     if (sigmask) {
         spinlock_acquire(&current_thread->signal_lock);

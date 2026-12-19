@@ -34,7 +34,7 @@ struct pipe_node {
     mutex_t mutex;
 };
 
-static int pipe_open(struct vfs_node* node, int flags);
+static int pipe_open(struct vfs_node** node, int flags);
 static void pipe_close(struct vfs_node* node, int flags);
 static ssize_t pipe_read(struct vfs_node* node, void* buf, size_t count, off_t offset, int flags);
 static ssize_t pipe_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags);
@@ -74,8 +74,8 @@ static inline size_t pipe_free(struct pipe_node* pnode) {
     return PIPE_DATA_LEN - pipe_used(pnode);
 }
 
-static int pipe_open(struct vfs_node* node, int flags) {
-    struct pipe_node* pnode = (struct pipe_node*) node;
+static int pipe_open(struct vfs_node** node, int flags) {
+    struct pipe_node* pnode = (struct pipe_node*) *node;
 
     mutex_acquire(&pnode->mutex);
 
@@ -90,6 +90,9 @@ static int pipe_open(struct vfs_node* node, int flags) {
             pnode->readers++;
             pnode->writers++;
             break;
+        default:
+            mutex_release(&pnode->mutex);
+            return -EINVAL;
     }
 
     mutex_release(&pnode->mutex);
@@ -188,6 +191,7 @@ static ssize_t pipe_read(struct vfs_node* node, void* buf, size_t count, off_t o
     return n;
 }
 
+// TODO: make writes <= PIPE_BUF atomic 
 static ssize_t pipe_write(struct vfs_node* node, const void* buf, size_t count, off_t offset, int flags) {
     (void) offset;
 
@@ -203,15 +207,13 @@ static ssize_t pipe_write(struct vfs_node* node, const void* buf, size_t count, 
     mutex_acquire(&pnode->mutex);
 
     while (n < count) {
+        if (pnode->readers == 0) {
+            mutex_release(&pnode->mutex);
+            signal_send_process(this_cpu()->scheduler.current_thread->process, SIGPIPE);
+            return n ? (ssize_t) n : -EPIPE;
+        }
+
         while (pipe_free(pnode) == 0) {
-            if (pnode->readers == 0) {
-                mutex_release(&pnode->mutex);
-
-                signal_send_process(this_cpu()->scheduler.current_thread->process, SIGPIPE);
-
-                return n ? (ssize_t) n : -EPIPE;
-            }
-
             if (flags & O_NONBLOCK) {
                 mutex_release(&pnode->mutex);
                 return n ? (ssize_t)n : -EAGAIN;
@@ -369,5 +371,22 @@ int pipe_create(struct vfs_node** ret) {
     mutex_init(&node->mutex);
 
     *ret = (struct vfs_node*) node;
+    return 0;
+}
+
+int pipe_get_binding(struct vfs_node* node, struct vfs_node** binding) {
+    if (node->pipe_binding) {
+        *binding = node->pipe_binding;
+        VFS_NODE_REF(*binding);
+        return 0;
+    }
+
+    int ret = pipe_create((struct vfs_node**) binding);
+    if (ret < 0) {
+        return ret;
+    }
+
+    VFS_NODE_REF(*binding);
+    node->pipe_binding = *binding;
     return 0;
 }

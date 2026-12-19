@@ -79,7 +79,7 @@ retry:
 
     if (node->ops->open) {
         node->ops->lock(node);
-        ret = node->ops->open(node, flags);
+        ret = node->ops->open(&node, flags);
         node->ops->unlock(node);
 
         if (ret < 0) {
@@ -125,23 +125,21 @@ retry:
         goto end;
     }
 
+    file = NULL;
+
     ret = fd;
 
 end:
     r->rax = ret;
 
-    if (node && ret < 0) {
-        if (opened && node->ops->close) {
-            node->ops->lock(node);
-            node->ops->close(node, flags);
-            node->ops->unlock(node);
+    if (file && ret < 0) {
+        file_release(file);
+    } else if (node && ret < 0) {
+        if (opened) {
+            vfs_close(node, flags);
         }
 
         VFS_NODE_UNREF(node);
-    }
-
-    if (file && ret < 0) {
-        file_release(file);
     }
 
     file_cleanup_dirfd(dirfile, dirnode);

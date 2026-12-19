@@ -35,7 +35,7 @@ void sys_link(struct registers* r) {
 
     char* knew_path = kmalloc(new_len + 1);
     if (unlikely(!knew_path)) {
-        kfree(knew_path);
+        kfree(kold_path);
         r->rax = -ENOMEM;
         return;
     }

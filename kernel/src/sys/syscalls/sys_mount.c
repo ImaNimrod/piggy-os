@@ -95,6 +95,8 @@ void sys_mount(struct registers* r) {
 end:
     if (backing_node) {
         VFS_NODE_UNREF(backing_node);
+    }
+    if (ksource) {
         kfree(ksource);
     }
     if (kfs_name) {

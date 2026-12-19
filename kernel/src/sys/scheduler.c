@@ -157,13 +157,13 @@ static void internal_enqueue_unlocked(struct scheduler* sched, struct thread* th
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
 
     disable_interrupts();
-    this_cpu()->scheduler.current_thread = NULL;
 
     if (!(current_thread->flags & THREAD_FLAG_USER)) {
         spinlock_acquire(&current_thread->process->thread_list_lock);
         vector_remove_by_value(current_thread->process->threads, current_thread);
         spinlock_release(&current_thread->process->thread_list_lock);
 
+        this_cpu()->scheduler.current_thread = NULL;
         thread_destroy(current_thread);
     }
 
@@ -266,7 +266,7 @@ static void save_thread(struct thread* thread, const struct registers* r) {
     spinlock_release(&thread->state_lock);
 
     if (should_exit) {
-        internal_thread_exit(NULL, NULL);
+        scheduler_thread_exit();
     }
 
     if (thread->flags & THREAD_FLAG_USER) {
@@ -378,11 +378,13 @@ static void timer_handler(void* arg) {
     scheduler_wakeup(thread, 0);
 }
 
-int scheduler_sleep(struct thread* thread, uint64_t duration_ns) {
-    scheduler_prepare_wait(this_cpu()->scheduler.current_thread, true);
+int scheduler_sleep(uint64_t duration_ns) {
+    struct thread* current_thread = this_cpu()->scheduler.current_thread;
+
+    scheduler_prepare_wait(current_thread, true);
 
     struct timer_event event;
-    timer_setup(&event, timer_handler, thread, duration_ns, false);
+    timer_setup(&event, timer_handler, current_thread, duration_ns, false);
 
     int ret = scheduler_yield();
 

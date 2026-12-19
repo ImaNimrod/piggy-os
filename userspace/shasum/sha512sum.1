@@ -1,0 +1,44 @@
+.TH SHA512SUM "1" "December 2026" "PiggyOS" "User Commands"
+
+.SH NAME
+sha512sum \- compute SHA512 message digest
+
+.SH SYNOPSIS
+
+.B sha512sum
+[\fI\,OPTION\/\fR]... [\fI\,FILE\/\fR]...
+
+.SH DESCRIPTION
+
+.PP
+Computer and Print SHA512 checksums for each FILE.
+
+.PP
+With no FILE, or when FILE is \-, read standard input.
+
+.SH OPTIONS
+
+.TP
+.B \-b
+Read FILE(s) in binary mode.
+
+.TP
+.B \-t
+Read FILE(s) in text mode (default).
+
+.TP
+.B \-z
+End each output line with NUL instead of newline.
+
+.SH SEE ALSO
+\fBsha256sum\fR(1)
+
+.SH AUTHOR
+Written by nimrod.
+
+.SH BUGS
+Report bugs to: <https://github.com/ImaNimrod/piggy-os/issues/>.
+
+.SH COPYRIGHT
+Copyright (c) 2026 nimrod
+License MIT: The MIT License <https://mit-license.org/>.

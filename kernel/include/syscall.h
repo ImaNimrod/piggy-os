@@ -15,7 +15,7 @@
 #define SYS_GETTID      11
 #define SYS_YIELD       12
 #define SYS_OPEN        13
-#define SYS_MKDIR       14
+#define SYS_MKNOD       14
 #define SYS_RENAME      15
 #define SYS_LINK        16
 #define SYS_SYMLINK     17

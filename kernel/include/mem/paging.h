@@ -28,7 +28,6 @@ extern volatile struct limine_hhdm_request hhdm_request;
 typedef enum {
     PAGE_SIZE_4KB = 0x1000,
     PAGE_SIZE_2MB = 0x200000,
-    PAGE_SIZE_1GB = 0x40000000,
 } page_size_t;
 
 struct pagemap {
@@ -45,7 +44,7 @@ void pagemap_load(struct pagemap* pagemap);
 void pagemap_map(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, uint64_t flags, page_size_t size);
 bool pagemap_unmap(struct pagemap* pagemap, uintptr_t vaddr, page_size_t* out_size);
 bool pagemap_remap(struct pagemap* pagemap, uintptr_t vaddr, uint64_t flags);
-void pagemap_map_range(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, size_t length, uint64_t flags);
+void pagemap_map_range(struct pagemap* pagemap, uintptr_t vaddr, uintptr_t paddr, size_t length, uint64_t flags, page_size_t page_size);
 bool pagemap_unmap_range(struct pagemap* pagemap, uintptr_t vaddr, size_t length);
 uint64_t pagemap_get_mapping(struct pagemap* pagemap, uintptr_t vaddr, page_size_t* out_size);
 void paging_init(void);
