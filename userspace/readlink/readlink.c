@@ -56,13 +56,19 @@ int main(int argc, char* argv[]) {
             printf("%s%c", path, delimiter);
         }
     } else {
-        char buffer[PATH_MAX];
+        char buffer[PATH_MAX + 1];
 
         for (int i = 0; i < argc; i++) {
-            ssize_t nread = readlink(argv[i], buffer, PATH_MAX - 1);
+            ssize_t nread = readlink(argv[i], buffer, PATH_MAX);
             if (nread < 0) {
                 if (!quiet) {
                     warn("%s", argv[i]);
+                }
+                ret = EXIT_FAILURE;
+                continue;
+            } else if (nread == PATH_MAX) {
+                if (!quiet) {
+                    warnx("symbolic link target too long: '%s'", argv[i]);
                 }
                 ret = EXIT_FAILURE;
                 continue;

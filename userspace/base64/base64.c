@@ -68,6 +68,9 @@ static ssize_t decode_block(const unsigned char* in, ssize_t in_size, unsigned c
         if ((a >= 0xff) || (b >= 0xff) || ((c >= 0xff) && c != 0xfe) || ((d >= 0xff) && d != 0xfe)) {
             return -1;
         }
+        if (a == 0xfe || b == 0xfe) {
+            return -1;
+        }
 
         out[out_index++] = (a << 2) | ((b >> 4) & 0x03);
 
@@ -338,7 +341,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 wrap_column = strtoul(optarg, &end_ptr, 10);
-                if (errno != 0 || optarg == end_ptr || *end_ptr) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr) {
                     warnx("invalid column count: '%s'", optarg);
                     usage();
                 }

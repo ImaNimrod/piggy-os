@@ -106,6 +106,8 @@ struct rx_descriptor {
     uint16_t special;
 } __attribute__((packed));
 
+static_assert(sizeof(struct rx_descriptor) == 16);
+
 struct tx_descriptor {
     uint64_t address;
     uint16_t length;
@@ -115,6 +117,8 @@ struct tx_descriptor {
     uint8_t css;
     uint16_t special;
 } __attribute__((packed));
+
+static_assert(sizeof(struct tx_descriptor) == 16);
 
 struct e1000_device {
     struct netif* netif;

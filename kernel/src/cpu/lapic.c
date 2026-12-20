@@ -1,12 +1,8 @@
 #include <cpu/asm.h>
-#include <cpu/ioapic.h>
 #include <cpu/lapic.h>
 #include <cpu/smp.h>
 #include <mem/paging.h>
-#include <uacpi/acpi.h>
-#include <uacpi/tables.h>
 #include <utils/log.h>
-#include <utils/macros.h>
 
 #define LAPIC_REG_ID            0x020
 #define LAPIC_REG_TPR           0x080
@@ -66,32 +62,6 @@ static uint32_t lapic_timer_calibrate(uint32_t ms) {
     lapic_write(LAPIC_REG_TIMER_INITCNT, 0);
 
     return ticks;
-}
-
-static uacpi_iteration_decision parse_madt(void* user, struct acpi_entry_hdr* entry) {
-    (void) user;
-
-    if (entry->type == ACPI_MADT_ENTRY_TYPE_LAPIC_NMI) {
-        struct acpi_madt_lapic_nmi* nmi_entry = (struct acpi_madt_lapic_nmi*) entry;
-
-        if (nmi_entry->uid == this_cpu()->lapic_id || nmi_entry->uid == 0xff) {
-            uint32_t lvt_entry = 2 | LAPIC_LVT_DELIVERY_NMI;
-
-            uint8_t polarity_flags = nmi_entry->flags & ACPI_MADT_POLARITY_MASK;
-            if (polarity_flags == ACPI_MADT_POLARITY_CONFORMING || polarity_flags == ACPI_MADT_POLARITY_ACTIVE_LOW) {
-                lvt_entry |= (1 << 13);
-            }
-
-            uint8_t trigger_mode_flags = nmi_entry->flags & ACPI_MADT_TRIGGERING_MASK;
-            if (trigger_mode_flags == ACPI_MADT_TRIGGERING_LEVEL) {
-                lvt_entry |= (1 << 15);
-            }
-
-            lapic_write(LAPIC_REG_LVT_LINT0 + (nmi_entry->lint * 0x10), lvt_entry);
-        }
-    }
-
-    return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
 void lapic_eoi(void) {
@@ -177,15 +147,6 @@ void lapic_percpu_init(void) {
     lapic_write(LAPIC_REG_LVT_LINT0, LAPIC_LVT_MASK);
     lapic_write(LAPIC_REG_LVT_LINT1, LAPIC_LVT_MASK);
     lapic_write(LAPIC_REG_LVT_ERROR, LAPIC_LVT_MASK);
-
-    struct uacpi_table table;
-    uacpi_status ret = uacpi_table_find_by_signature(ACPI_MADT_SIGNATURE, &table);
-    if (uacpi_unlikely_error(ret)) {
-        kpanic(NULL, false, "unable to find MADT table: %s", uacpi_status_to_string(ret));
-    }
-
-    uacpi_for_each_subtable(table.hdr, sizeof(struct acpi_madt), parse_madt, NULL);
-    uacpi_table_unref(&table);
 
     lapic_write(LAPIC_REG_TIMER_DIV, 3);
 

@@ -147,7 +147,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 unsigned long value = strtoul(optarg, &end_ptr, 10);
-                if (errno != 0 || value > INT_MAX || optarg == end_ptr || *end_ptr) {
+                if (errno != 0 || value > INT_MAX || end_ptr == optarg || *end_ptr) {
                     warnx("invalid PID: '%s'", optarg);
                     usage();
                 }
@@ -177,7 +177,7 @@ int main(int argc, char* argv[]) {
         size_t len = sizeof(status);
 
         if (procctl(selected_pid, PROCCTL_STATUS, &status, &len) < 0) {
-            if (errno = ESRCH) {
+            if (errno == ESRCH) {
                 errx(EXIT_FAILURE, "process %d not found", selected_pid);
             } else {
                 err(EXIT_FAILURE, "procctl(PROCCTL_STATUS)");

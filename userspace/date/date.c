@@ -74,6 +74,11 @@ int main(int argc, char* argv[]) {
     argc -= optind;
     argv += optind;
 
+    if (argc > 1) {
+        warnx("extra operands provided");
+        usage();
+    }
+
     const char* format_string;
 
     if (argc > 0 && *argv[0] == '+') {

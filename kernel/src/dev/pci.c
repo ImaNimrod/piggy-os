@@ -29,6 +29,8 @@ union msi_address {
     uint32_t raw;
 };
 
+static_assert(sizeof(union msi_address) == 4);
+
 union msi_data {
     struct {
         uint32_t vector : 8;
@@ -41,6 +43,8 @@ union msi_data {
     uint32_t raw;
 };
 
+static_assert(sizeof(union msi_data) == 4);
+
 static struct acpi_mcfg_allocation* mcfg_entries;
 static size_t mcfg_entry_count;
 
@@ -49,7 +53,7 @@ static vector_t* pci_devices;
 static struct pci_driver* pci_drivers[] = {
     &ahci_driver,
     &e1000_driver,
-    &nvme_driver,
+    // &nvme_driver,
     &virtio_driver,
 };
 
@@ -473,10 +477,10 @@ void pci_init(void) {
 
             pmm_reserve_mmio_space(paddr, DIV_CEIL(length, PAGE_SIZE_4KB));
 
-            page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
+            //page_size_t page_size = !(paddr % PAGE_SIZE_2MB) && !(length % PAGE_SIZE_2MB) ? PAGE_SIZE_2MB : PAGE_SIZE_4KB;
 
             pagemap_map_range(kernel_pagemap, vaddr, paddr, length,
-                    PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, page_size);
+                    PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_GLOBAL | PTE_NX, PAGE_SIZE_4KB);
 
             for (uint16_t bus = entry->start_bus; bus <= entry->end_bus; bus++) {
                 enumerate_bus(entry->segment, bus);

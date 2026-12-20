@@ -170,10 +170,11 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 print_line_count = strtoumax(optarg, &end_ptr, 10);
-                if (errno != 0 || end_ptr == optarg || *end_ptr) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr || print_line_count > SIZE_MAX) {
                     warnx("invalid line count: '%s'", optarg);
                     usage();
                 }
+
                 break;
             case 'r':
                 repeat = true;

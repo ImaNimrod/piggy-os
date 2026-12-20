@@ -20,16 +20,10 @@ static int do_wc(const char* filename, int fd) {
     size_t c = 0, l = 0, w = 0;
     bool in_word = false;
 
-    struct stat stat;
-    if (fstat(fd, &stat) < 0) {
-        warn("failed to stat '%s'", filename);
-        return EXIT_FAILURE;
-    }
-
-    c = stat.st_size;
-
     ssize_t nread;
     while ((nread = read(fd, buf, sizeof(buf))) > 0) {
+        c += (size_t) nread;
+
         for (ssize_t i = 0; i < nread; i++) {
             if (buf[i] == '\n') {
                 l++;

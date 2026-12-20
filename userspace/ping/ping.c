@@ -86,7 +86,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 ping_count = strtoumax(optarg, &end_ptr, 10);
-                if (errno != 0 || ping_count == 0 || optarg == end_ptr || *end_ptr) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr || ping_count == 0) {
                     warnx("invalid count: '%s'", optarg);
                     usage();
                 }

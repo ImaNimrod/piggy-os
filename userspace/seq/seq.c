@@ -21,7 +21,7 @@ static double get_double(const char* token) {
     char* end_ptr;
 
     double ret = strtod(token, &end_ptr);
-    if (errno != 0 || *end_ptr) {
+    if (errno != 0 || end_ptr == token || *end_ptr || !isfinite(ret)) {
         errx(EXIT_FAILURE, "invalid floating point argument: '%s'", token);
     }
 

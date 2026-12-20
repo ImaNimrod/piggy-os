@@ -14,7 +14,7 @@ void sys_bind(struct registers* r) {
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
     struct process* current_process = current_thread->process;
 
-    if (addr_len > sizeof(struct sockaddr_storage)) {
+    if (addr_len == 0 || addr_len > sizeof(struct sockaddr_storage)) {
         r->rax = -EINVAL;
         return;
     }

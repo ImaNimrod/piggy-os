@@ -2,6 +2,7 @@
 #include <sys/timer.h>
 #include <uacpi/resources.h>
 #include <uacpi/utilities.h>
+#include <utils/cmdline.h>
 #include <utils/log.h>
 
 #include "definitions.h"
@@ -251,15 +252,17 @@ void ps2_init(void) {
 
     flush();
 
-    if (!write_command(PS2_COMMAND_SELF_TEST)) {
-        klog("[ps2] failed to perform controller self-test\n");
-        return;
-    }
+    if (!cmdline_get("brokenps2")) {
+        if (!write_command(PS2_COMMAND_SELF_TEST)) {
+            klog("[ps2] failed to perform controller self-test\n");
+            return;
+        }
 
-    uint8_t result;
-    if (!read_data(&result) || result != 0x55) {
-        klog("[ps2] controller self-test failed\n");
-        return;
+        uint8_t result;
+        if (!read_data(&result) || result != 0x55) {
+            klog("[ps2] controller self-test failed\n");
+            return;
+        }
     }
 
     if (have_keyboard) {

@@ -80,7 +80,7 @@ int main(int argc, char* argv[]) {
         usage();
     }
 
-    int ret = EXIT_FAILURE;
+    int ret = EXIT_SUCCESS;
 
     for (int i = 0; i < argc; i++) {
         if (create_parents) {

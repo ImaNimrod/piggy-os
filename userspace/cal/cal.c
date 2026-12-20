@@ -186,7 +186,7 @@ int main(int argc, char *argv[]) {
                 errno = 0;
 
                 long value = strtol(optarg, &end_ptr, 10);
-                if (errno != 0 || optarg == end_ptr || *end_ptr || value <= 0 || value > INT_MAX) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr || value <= 0 || value > INT_MAX) {
                     warnx("invalid month count: '%s'", optarg);
                     usage();
                 }
@@ -237,7 +237,7 @@ int main(int argc, char *argv[]) {
         errno = 0;
 
         long year = strtol(argv[0], &end1, 10);
-        if (errno != 0 || year <= 0 || argv[0] == end1) {
+        if (errno != 0 || argv[0] == end1 || *end1 || year <= 0 || year - 1900 > INT_MAX) {
             warnx("invalid year: '%s'", argv[0]);
             usage();
         }

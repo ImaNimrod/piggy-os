@@ -55,6 +55,8 @@ union ioapic_rentry {
     uint64_t raw;
 } __attribute__((packed));
 
+static_assert(sizeof(union ioapic_rentry) == 8);
+
 struct isa_iso {
     bool init;
     uint32_t gsi;
@@ -97,6 +99,7 @@ static struct ioapic* get_ioapic_for_irq(uint8_t irq) {
             return iter;
         }
     }
+
     return NULL;
 }
 

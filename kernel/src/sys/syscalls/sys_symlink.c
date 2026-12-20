@@ -55,8 +55,12 @@ void sys_symlink(struct registers* r) {
     }
 
     ret = vfs_symlink(link_dirnode, klink_path, ktarget_path);
-    file_cleanup_dirfd(link_dirfile, link_dirnode);
 
+    file_cleanup_dirfd(link_dirfile, link_dirnode);
 end:
+
+    kfree(klink_path);
+    kfree(ktarget_path);
+
     r->rax = ret;
 }

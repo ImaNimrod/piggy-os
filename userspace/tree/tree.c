@@ -84,9 +84,9 @@ static void print_tree(size_t count[2], const char* directory_filename, char* pr
         fputs(prefix_buf, stdout);
 
         if (S_ISLNK(st.st_mode)) {
-            char link[PATH_MAX];
+            char link[PATH_MAX + 1];
 
-            ssize_t nread = readlink(name, link, sizeof(link));
+            ssize_t nread = readlink(name, link, PATH_MAX);
             if (nread < 0) {
                 warn("readlink: '%s'", name);
                 ret = EXIT_FAILURE;
@@ -130,7 +130,7 @@ static void print_tree(size_t count[2], const char* directory_filename, char* pr
 
 static void usage(void) {
     fprintf(stderr, "usage: tree [-a] [DIRECTORY]...\n");
-    exit(EXIT_SUCCESS);
+    exit(EXIT_FAILURE);
 }
 
 int main(int argc, char* argv[]) {

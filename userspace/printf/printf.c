@@ -219,31 +219,34 @@ int main(int argc, char* argv[]) {
     int arg_index = 1;
     const char* fmt = argv[0];
 
-    while (*fmt != '\0') {
-        if (*fmt == '\\') {
-            fmt = escape_char((char*) fmt + 1);
-            continue;
-        }
-
-        if (*fmt == '%') {
-            fmt++;
-
-            if (*fmt == '%') {
-                putchar('%');
-                fmt++;
+    do {
+        fmt = argv[0];
+        while (*fmt != '\0') {
+            if (*fmt == '\\') {
+                fmt = escape_char((char*) fmt + 1);
                 continue;
             }
 
-            struct format format = {};
-            fmt = parse_format(fmt, &format);
+            if (*fmt == '%') {
+                fmt++;
 
-            const char* arg = (arg_index < argc) ? argv[arg_index++] : "";
-            print_arg(&format, arg);
-            continue;
+                if (*fmt == '%') {
+                    putchar('%');
+                    fmt++;
+                    continue;
+                }
+
+                struct format format = {};
+                fmt = parse_format(fmt, &format);
+
+                const char* arg = (arg_index < argc) ? argv[arg_index++] : "";
+                print_arg(&format, arg);
+                continue;
+            }
+
+            putchar(*fmt++);
         }
-
-        putchar(*fmt++);
-    }
+    } while (arg_index < argc);
 
     return EXIT_SUCCESS;
 }

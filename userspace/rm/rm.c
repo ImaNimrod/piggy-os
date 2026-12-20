@@ -61,6 +61,10 @@ static int remove_recursive(const char* path) {
 
     if (S_ISDIR(st.st_mode)) {
         DIR* dir = opendir(path);
+        if (!dir) {
+            warn("cannot open '%s'", path);
+            return EXIT_FAILURE;
+        }
 
         struct dirent* entry;
         while ((entry = readdir(dir))) {

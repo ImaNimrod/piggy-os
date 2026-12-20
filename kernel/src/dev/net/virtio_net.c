@@ -30,6 +30,8 @@ struct virtio_net_header {
     uint16_t reserved;
 } __attribute__((packed));
 
+static_assert(sizeof(struct virtio_net_header) == 12);
+
 struct virtio_net_device {
     struct virtio_device* vio_dev;
     struct netif* netif;

@@ -5,10 +5,8 @@
 #include <mem/slab.h>
 #include <sys/process.h> 
 #include <sys/timer.h> 
-#include <types.h>
 #include <utils/macros.h> 
 #include <utils/usercopy.h> 
-#include <utils/vector.h>
 
 void sys_poll(struct registers* r) {
     struct pollfd* fds = (struct pollfd*) r->rdi;
@@ -88,6 +86,9 @@ void sys_poll(struct registers* r) {
 
     poll_table_initialized = true;
 
+    uint64_t start_ns = timer_ns_since_boot();
+    uint64_t timeout_ns = timeout ? timespec_to_ns(&ktimeout) : 0;
+
     int ready = 0;
 
     for (;;) {
@@ -114,9 +115,26 @@ void sys_poll(struct registers* r) {
             break;
         }
 
-        if ((ret = poll_table_wait(&pt, timeout ? &ktimeout : NULL)) < 0) {
+        const struct timespec* wait_timeout = NULL;
+        struct timespec remaining;
+
+        if (timeout) {
+            uint64_t elapsed_ns = timer_ns_since_boot() - start_ns;
+            if (elapsed_ns >= timeout_ns) {
+                ret = 0;
+                break;
+            }
+
+            uint64_t remaining_ns = timeout_ns - elapsed_ns;
+            remaining.tv_sec = remaining_ns / NS_PER_S;
+            remaining.tv_nsec = remaining_ns % NS_PER_S;
+            wait_timeout = &remaining;
+        }
+
+        if ((ret = poll_table_wait(&pt, wait_timeout)) < 0) {
             if (ret == -ETIMEDOUT) {
                 ret = 0;
+                break;
             }
             goto end;
         }

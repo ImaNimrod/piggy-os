@@ -6,6 +6,7 @@
 
 static void usage(void) {
     fprintf(stderr, "usage: dirname [-z] NAME...\n");
+    exit(EXIT_FAILURE);
 }
 
 int main(int argc, char* argv[]) {

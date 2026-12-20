@@ -1,3 +1,4 @@
+#include <sys/param.h>
 #include <sys/wait.h>
 
 #include <ctype.h>
@@ -177,7 +178,7 @@ int main(int argc, char* argv[]) {
         command_argc = (size_t) argc;
     }
 
-    size_t capacity = 32;
+    size_t capacity = MAX(32, command_argc + 1);
     size_t nargs = command_argc;
 
     char** args = malloc(capacity * sizeof(char*));
@@ -201,7 +202,7 @@ int main(int argc, char* argv[]) {
         if (ch == EOF || ch == delimiter) {
             bool have_record = record_length != 0 || ch == delimiter;
             if (have_record) {
-                if (record == NULL) {
+                if (!record) {
                     record = xreallocarray(NULL, 1, 1);
                 }
 

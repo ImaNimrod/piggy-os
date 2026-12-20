@@ -67,5 +67,8 @@ end:
     file_cleanup_dirfd(old_dirfile, old_dirnode);
     file_cleanup_dirfd(new_dirfile, new_dirnode);
 
+    kfree(knew_path);
+    kfree(kold_path);
+
     r->rax = ret;
 }

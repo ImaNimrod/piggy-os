@@ -22,7 +22,7 @@ static uacpi_status power_button_notify_handler(uacpi_handle ctx, uacpi_namespac
     if (value == 0x80) {
         uacpi_handle work_item = uacpi_kernel_create_work_item();
         if (unlikely(!work_item)) {
-            kpanic(NULL, false, "failed to create uACPI work item");
+            kpanic(NULL, false, "failed to create power button uACPI work item");
         }
 
         uacpi_kernel_schedule_work(UACPI_WORK_GPE_EXECUTION, work_item, power_button_handler, ctx);

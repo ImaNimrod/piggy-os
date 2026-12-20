@@ -108,7 +108,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 size = strtol(size_arg, &end_ptr, 10);
-                if (errno != 0 || size < 0 || *end_ptr) {
+                if (errno != 0 || end_ptr == size_arg || *end_ptr || size < 0) {
                     warnx("invalid size argument: '%s'", optarg);
                     usage();
                 }

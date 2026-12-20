@@ -347,7 +347,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 wrap_column = strtoul(optarg, &end_ptr, 10);
-                if (errno != 0 || optarg == end_ptr || *end_ptr) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr) {
                     warnx("invalid column count: '%s'", optarg);
                     usage();
                 }

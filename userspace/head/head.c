@@ -87,7 +87,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 value = strtoumax(optarg, &end_ptr, 10);
-                if (errno != 0 || optarg == end_ptr || *end_ptr || value == 0 || value > SSIZE_MAX) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr || value == 0 || value > SSIZE_MAX) {
                     warnx("invalid byte count: '%s'", optarg);
                     usage();
                 }
@@ -98,7 +98,7 @@ int main(int argc, char* argv[]) {
                 errno = 0;
 
                 value = strtoumax(optarg, &end_ptr, 10);
-                if (errno != 0 || optarg == end_ptr || *end_ptr || value == 0 || value > SSIZE_MAX) {
+                if (errno != 0 || end_ptr == optarg || *end_ptr || value == 0 || value > SSIZE_MAX) {
                     warnx("invalid line count: '%s'", optarg);
                     usage();
                 }

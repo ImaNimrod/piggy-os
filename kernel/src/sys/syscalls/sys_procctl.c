@@ -196,7 +196,9 @@ void sys_procctl(struct registers* r) {
 
             PROCESS_UNREF(process);
 
-            ret = (ssize_t) actual_len;
+            if (ret >= 0) {
+                ret = (ssize_t) actual_len;
+            }
             break;
         default:
             ret = -EINVAL;
