@@ -11,8 +11,6 @@
 
 #define ARPHRD_ETHER 1
 
-// TODO: fix socket refcounting, they arent always freed for some reason????
-
 struct ifconf {
     int ifc_len;
     struct ifreq* ifc_req;

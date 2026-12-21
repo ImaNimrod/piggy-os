@@ -10,6 +10,7 @@
 #include <utils/mutex.h>
 
 // TODO: implement burst mode to speed up multibyte ops
+// TODO: implement support for ECs with a global lock
 
 #define EC_COMMAND_READ         0x80
 #define EC_COMMAND_WRITE        0x81

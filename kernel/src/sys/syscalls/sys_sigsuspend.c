@@ -29,5 +29,5 @@ void sys_sigsuspend(struct registers* r) {
     scheduler_prepare_wait(current_thread, true);
     scheduler_yield();
 
-    r->rax = EINTR;
+    r->rax = -EINTR;
 }

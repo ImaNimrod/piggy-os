@@ -252,6 +252,7 @@ void ps2_init(void) {
 
     flush();
 
+    /*
     if (!cmdline_get("brokenps2")) {
         if (!write_command(PS2_COMMAND_SELF_TEST)) {
             klog("[ps2] failed to perform controller self-test\n");
@@ -264,6 +265,7 @@ void ps2_init(void) {
             return;
         }
     }
+*/
 
     if (have_keyboard) {
         if (!write_command(PS2_COMMAND_ENABLE_PORT1)) {

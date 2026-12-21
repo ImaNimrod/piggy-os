@@ -101,26 +101,27 @@ static void page_fault_handler(struct registers* r, void* arg) {
     struct thread* current_thread = this_cpu()->scheduler.current_thread;
     uintptr_t fault_addr = read_cr2();
 
-    if (current_thread && current_thread->usercopy_registers) {
-        clac();
+    if (vmm_page_fault_handler(fault_addr, r->error_code)) {
+        return;
     }
 
-    if (!vmm_page_fault_handler(fault_addr, r->error_code)) {
-        if (current_thread && current_thread->usercopy_registers) {
-            memcpy64((uint64_t*) r, (const uint64_t*) current_thread->usercopy_registers, sizeof(struct registers) >> 3);
-            r->rflags &= ~RFLAGS_AC;
+    if (current_thread && current_thread->usercopy_registers) {
+        clac();
+        memcpy64((uint64_t*) r, (const uint64_t*) current_thread->usercopy_registers, sizeof(struct registers) >> 3);
+        r->rflags &= ~RFLAGS_AC;
 
-            current_thread->usercopy_registers = NULL;
-            r->rax = -EFAULT;
-        } else {
-            if (r->cs == USER_CODE_SEGMENT) {
-                klog("[paging] fatal user page fault in process %d thread %d at address: 0x%016lx\n",
-                        current_thread->process->pid, current_thread->tid, fault_addr);
-                signal_send_thread(current_thread, SIGSEGV);
-            } else {
-                kpanic(r, true, "fatal kernel page fault at address: 0x%016lx\n", fault_addr);
-            }
-        }
+        current_thread->usercopy_registers = NULL;
+
+        r->rax = -EFAULT;
+        return;
+    }
+
+    if (r->cs == USER_CODE_SEGMENT) {
+        klog("[paging] fatal user page fault in process %d thread %d at address: 0x%016lx\n",
+             current_thread->process->pid, current_thread->tid, fault_addr);
+        signal_send_thread(current_thread, SIGSEGV);
+    } else {
+        kpanic(r, true, "fatal kernel page fault at address: 0x%016lx\n", fault_addr);
     }
 }
 
@@ -400,7 +401,7 @@ void paging_init(void) {
     uint32_t edx, unused;
 
     cpuid(1, 0, &unused, &unused, &unused, &edx);
-    if (edx & (1 << 16)) {
+    if (edx & (1U << 16)) {
         pat_supported = true;
     }
 

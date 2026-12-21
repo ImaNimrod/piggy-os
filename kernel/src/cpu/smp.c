@@ -168,48 +168,48 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
     uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0, unused;
 
     // Disable legacy FPU coprocessor things
-    cr0 &= ~((1 << 2) | (1 << 3));
-    cr0 |= (1 << 1);
+    cr0 &= ~((1ULL << 2) | (1ULL << 3));
+    cr0 |= (1ULL << 1);
 
     // Enable SSE instruction sets
-    cr4 |= (1 << 9) | (1 << 10);
+    cr4 |= (1ULL << 9) | (1ULL << 10);
 
     cpuid(7, 0, &unused, &ebx, &ecx, &unused);
 
     // If FSGSBASE is supported, enable it
-    if (ebx & (1 << 0)) {
+    if (ebx & (1U << 0)) {
         this_cpu()->read_fs_base = rdfsbase;
         this_cpu()->write_fs_base = wrfsbase;
-        cr4 |= (1 << 16);
+        cr4 |= (1ULL << 16);
     } else {
         this_cpu()->read_fs_base = read_fs_msr;
         this_cpu()->write_fs_base = write_fs_msr;
     }
 
     // If SMEP is supported, enable it
-    if (ebx & (1 << 7)) {
-        cr4 |= (1 << 20);
+    if (ebx & (1U << 7)) {
+        cr4 |= (1ULL << 20);
     }
 
     // If SMAP is supported, enable it
-    if (ebx & (1 << 20)) {
-        cr4 |= (1 << 21);
+    if (ebx & (1U << 20)) {
+        cr4 |= (1ULL << 21);
         cpu_local->has_smap = true;
     } else {
         cpu_local->has_smap = false;
     }
 
     // If UMIP is supported, enable it
-    if (ecx & (1 << 2)) {
-        cr4 |= (1 << 11);
+    if (ecx & (1U << 2)) {
+        cr4 |= (1ULL << 11);
     }
 
     // If XSAVE/XRSTOR is supported, enable it
     bool has_xsave = false;
     cpuid(1, 0, &unused, &unused, &ecx, &unused);
-    if (ecx & (1 << 26)) {
+    if (ecx & (1U << 26)) {
         has_xsave = true;
-        cr4 |= (1 << 18);
+        cr4 |= (1ULL << 18);
     }
 
     write_cr0(cr0);
@@ -241,7 +241,7 @@ static void single_cpu_init(struct limine_mp_info* mp_info) {
 
     // Enable SYSCALL/SYSRET instructions
     uint64_t efer = rdmsr(MSR_IA32_EFER);
-    efer |= (1 << 0);
+    efer |= (1ULL << 0);
     wrmsr(MSR_IA32_EFER, efer);
 
     wrmsr(MSR_IA32_STAR, 0x13000800000000);

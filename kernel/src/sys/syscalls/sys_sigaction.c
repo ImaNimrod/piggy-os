@@ -6,7 +6,7 @@
 #include <utils/usercopy.h>
 
 // TODO: actually implement SA_SIGINFO, its stubbed now for pthread
-#define VALID_FLAGS (SA_NODEFER | SA_ONSTACK | SA_RESTART | SA_SIGINFO)
+#define VALID_FLAGS (SA_NODEFER | SA_ONSTACK | SA_RESETHAND | SA_SIGINFO)
 
 void sys_sigaction(struct registers* r) {
     int signal = r->rdi;

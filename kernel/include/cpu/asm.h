@@ -87,7 +87,7 @@ static ALWAYS_INLINE void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t* eax, 
     asm volatile("cpuid" : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx) : "a"(leaf), "c"(subleaf));
 }
 
-static ALWAYS_INLINE uint32_t cpuid_max_leaf(void) {
+static ALWAYS_INLINE uint32_t cpuid_max_basic_leaf(void) {
     static uint32_t cpuid_max;
     if (cpuid_max == 0) {
         asm volatile("cpuid" : "=a"(cpuid_max) : "a"(0) : "rbx", "rcx", "rdx");
@@ -126,6 +126,17 @@ static ALWAYS_INLINE uint64_t rdtsc_serialized(void) {
     uint32_t low;
     asm volatile("lfence; rdtsc" : "=a"(low), "=d"(high) :: "rbx", "rcx");
     return ((uint64_t) high << 32) | low;
+}
+
+static ALWAYS_INLINE uint64_t rdtscp(uint32_t* aux) {
+    uint32_t eax, edx, ecx;
+
+    asm volatile("rdtscp; lfence" : "=a"(eax), "=d"(edx), "=c"(ecx) :: "memory");
+    if (likely(aux)) {
+        *aux = ecx;
+    }
+
+    return ((uint64_t) edx << 32) | eax;
 }
 
 static ALWAYS_INLINE void invlpg(uintptr_t vaddr) {

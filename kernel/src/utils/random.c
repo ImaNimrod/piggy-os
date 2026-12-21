@@ -1,5 +1,4 @@
 #include <cpu/asm.h>
-#include <stddef.h>
 #include <sys/timer.h>
 #include <utils/cmdline.h>
 #include <utils/log.h>
@@ -56,7 +55,7 @@ uint64_t rand64(void) {
 
     if (mt_index >= NN) {
         if (mt_index == NN + 1) {
-            seed_mt(time_realtime.tv_sec);
+            seed_mt(rdtsc());
         }
 
         size_t i;
@@ -91,12 +90,12 @@ void random_init(void) {
         uint32_t ebx = 0, ecx = 0, unused;
 
         cpuid(7, 0, &unused, &ebx, &unused, &unused);
-        if (ebx & (1 << 18)) {
+        if (ebx & (1U << 18)) {
             klog("[random] using rdseed to seed PRNG\n");
             hardware_rng_source = HARDWARE_RNG_RDSEED;
         } else {
             cpuid(1, 0, &unused, &unused, &ecx, &unused);
-            if (ecx & (1 << 30)) {
+            if (ecx & (1U << 30)) {
                 klog("[random] using rdrand to seed PRNG\n");
                 hardware_rng_source = HARDWARE_RNG_RDRAND;
             } else {
