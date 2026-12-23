@@ -62,7 +62,7 @@ int main(int argc, char* argv[]) {
     add_file(&file_list, STDOUT_FILENO, "stdout");
 
     for (int i = 0; i < argc; i++) {
-        int fd = open(argv[i], oflag, 0777);
+        int fd = open(argv[i], oflag, 0666);
         if (fd < 0) {
             warn("%s", argv[i]);
             ret = EXIT_FAILURE;

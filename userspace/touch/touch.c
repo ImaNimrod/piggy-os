@@ -79,7 +79,7 @@ int main(int argc, char* argv[]) {
         if (utimensat(AT_FDCWD, argv[i], ts, no_dereference ? AT_SYMLINK_NOFOLLOW : 0) < 0) {
             if (!no_create) {
                 if (errno == ENOENT) {
-                    int fd = open(argv[i], O_WRONLY | O_CREAT);
+                    int fd = open(argv[i], O_WRONLY | O_CREAT, 0666);
                     if (fd < 0) {
                         warn("cannot access '%s'", argv[i]);
                         ret = EXIT_FAILURE;

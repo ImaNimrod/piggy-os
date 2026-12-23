@@ -319,5 +319,7 @@ void virtio_net_shutdown(struct virtio_device* vio_dev) {
     pmm_free(device->rx_buf_paddr, DIV_CEIL(rx_buf_size * rx_queue->size, PAGE_SIZE_4KB));
 
     kfree(device->tx_queue_waiters);
+
+    kfree(device->netif);
     kfree(device);
 }

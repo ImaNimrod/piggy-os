@@ -13,7 +13,8 @@
 #include <utils/mutex.h>
 #include <utils/string.h>
 
-#define IPV4_FLAG_MF (1 << 2)
+#define IPV4_FLAG_MF                0x2000
+#define IPV4_FRAGMENT_OFFSET_MASK   0x1fff
 
 #define IPV4_VERSION 0x04
 #define IPV4_MAX_LEN 65535
@@ -138,7 +139,17 @@ void ipv4_handle(struct netif* netif, const void* buf, size_t len) {
     }
 
     uint16_t header_size = header->ihl * sizeof(uint32_t);
+    uint16_t total_len = ntohs(header->length);
+    if (header_size > len || total_len < header_size || total_len > len) {
+        return;
+    }
+
     if (inet_checksum(header, header_size) != 0) {
+        return;
+    }
+
+    uint16_t fragment = ntohs(header->fragment);
+    if (fragment & (IPV4_FLAG_MF | IPV4_FRAGMENT_OFFSET_MASK)) {
         return;
     }
 
@@ -150,7 +161,7 @@ void ipv4_handle(struct netif* netif, const void* buf, size_t len) {
     }
 
     const void* payload = (uint8_t*) header + header_size;
-    uint16_t payload_len = ntohs(header->length) - header_size;
+    uint16_t payload_len = total_len - header_size;
 
     raw_socket_receive(header, source, destination);
 
@@ -192,10 +203,18 @@ int ipv4_send(const void* buf, size_t len, ipv4_address_t destination, ipv4_prot
         netif = broadcast_netif;
     }
 
+    if (netif->mtu <= sizeof(struct ipv4_header)) {
+        return -EMSGSIZE;
+    }
+
     size_t fragment_payload = netif->mtu - sizeof(struct ipv4_header);
     fragment_payload &= ~7ULL;
 
-    size_t fragment_count = DIV_CEIL(len, fragment_payload);
+    if (fragment_payload == 0) {
+        return -EMSGSIZE;
+    }
+
+    size_t fragment_count = len ? DIV_CEIL(len, fragment_payload) : 1;
 
     for (size_t i = 0; i < fragment_count; i++) {
         size_t offset = i * fragment_payload;
@@ -212,8 +231,7 @@ int ipv4_send(const void* buf, size_t len, ipv4_address_t destination, ipv4_prot
             .tos = 0,
             .length = htons((uint16_t) sizeof(struct ipv4_header) + fragment_len),
             .identification = htons(atomic_fetch_add_explicit(&netif->ip_id_counter, 1, memory_order_relaxed)),
-            .flags = (i == fragment_count - 1) ? 0 : IPV4_FLAG_MF,
-            .fragment_offset = htons((uint16_t) ((i * fragment_payload) >> 3)),
+            .fragment = htons((i + 1 < fragment_count ? IPV4_FLAG_MF : 0) | ((offset >> 3) & IPV4_FRAGMENT_OFFSET_MASK)),
             .ttl = 64,
             .protocol = protocol,
             .checksum = 0,

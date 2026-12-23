@@ -66,10 +66,6 @@ static void ab_append(struct abuf* ab, const char* s, size_t length) {
     ab->length += length;
 }
 
-static void ab_free(struct abuf* ab) {
-    free(ab->buf);
-}
-
 static bool execute_command(struct editor_state* state) {
     char filename[PATH_MAX];
     if (sscanf(state->command_buf, "e %255s", filename) == 1) {
@@ -466,12 +462,13 @@ static bool handle_key(struct editor_state* state) {
 }
 
 static void update(struct editor_state* state) {
+    static struct abuf out;
+    out.length = 0;
+
     size_t text_height = state->winsize.ws_row - 2;
     size_t gutter = gutter_width(state);
 
     editor_scroll(state);
-
-    struct abuf out = {};
 
     ab_append(&out, "\033[?25l", 6);
     ab_append(&out, "\033[H", 3);
@@ -535,20 +532,21 @@ static void update(struct editor_state* state) {
         filename = "[No Name]";
     }
 
-    char left[256];
-    int left_length = snprintf(left, sizeof(left), " %s | %s ",
-            mode_to_string(state->mode), filename);
+    char* left;
+    int left_length = asprintf(&left, " %s | %s ", mode_to_string(state->mode), filename);
+    if (left_length < 0) {
+        err(EXIT_FAILURE, "asprintf");
+    }
+
+    ab_append(&out, left, left_length);
+    free(left);
 
     char right[64];
     int right_length = snprintf(right, sizeof(right), "%zu%% %zu:%zu",
-            (state->cursor.y + 1) * 100 / state->row_count, state->cursor.y + 1, state->cursor.x + 1);
+                                (state->cursor.y + 1) * 100 / state->row_count, state->cursor.y + 1, state->cursor.x + 1);
 
-    ab_append(&out, left, left_length);
-
-    if ((size_t)(left_length + right_length) < state->winsize.ws_col) {
-        size_t padding =
-            state->winsize.ws_col - left_length - right_length;
-
+    if ((size_t) (left_length + right_length) < state->winsize.ws_col) {
+        size_t padding = state->winsize.ws_col - left_length - right_length;
         while (padding--) {
             ab_append(&out, " ", 1);
         }
@@ -601,8 +599,6 @@ static void update(struct editor_state* state) {
     ab_append(&out, "\033[?25h", 6);
 
     write(STDOUT_FILENO, out.buf, out.length);
-
-    ab_free(&out);
 }
 
 static void restore_termios(void) {

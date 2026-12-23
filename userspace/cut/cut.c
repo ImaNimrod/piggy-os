@@ -162,7 +162,7 @@ static bool parse_number(const char** cursor, size_t* result) {
     errno = 0;
 
     uintmax_t value = strtoumax(*cursor, &end_ptr, 10);
-    if (errno != 0 || *cursor == end_ptr || value == 0 || value > SIZE_MAX) {
+    if (errno != 0 || end_ptr == *cursor || value == 0 || value > SIZE_MAX) {
         return false;
     }
 

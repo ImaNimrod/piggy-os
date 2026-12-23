@@ -19,6 +19,8 @@ struct eth_header {
     uint8_t payload[];
 } __attribute__((packed));
 
+static_assert(sizeof(struct eth_header) == 14);
+
 struct netif;
 
 extern mac_address_t BROADCAST_MAC;

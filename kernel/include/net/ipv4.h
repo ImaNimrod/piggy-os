@@ -20,8 +20,7 @@ struct ipv4_header {
     uint8_t tos;
     uint16_t length;
     uint16_t identification;
-    uint16_t flags: 3;
-    uint16_t fragment_offset: 13;
+    uint16_t fragment;
     uint8_t ttl;
     ipv4_protocol_t protocol;
     uint16_t checksum;
@@ -29,6 +28,8 @@ struct ipv4_header {
     ipv4_address_t destination;
     uint8_t payload[];
 } __attribute__((packed));
+
+static_assert(sizeof(struct ipv4_header) == 20);
 
 struct netif;
 

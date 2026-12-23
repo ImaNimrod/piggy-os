@@ -15,7 +15,7 @@ enum {
 
 static const char* formats[] = {
     [FORMAT_DEFAULT] = "%a %b %e %T %Z %Y",
-    [FORMAT_ISO8601] = "%Y-%m-%dT%TZ",
+    [FORMAT_ISO8601] = "%Y-%m-%dT%T%z",
     [FORMAT_RFC5322] = "%a, %d %b %Y %T %z",
 };
 
@@ -81,13 +81,18 @@ int main(int argc, char* argv[]) {
 
     const char* format_string;
 
-    if (argc > 0 && *argv[0] == '+') {
+    if (argc > 0 && argv[0][0] == '+') {
         if (format != FORMAT_DEFAULT) {
             multiple_formats();
         }
 
         format_string = *argv + 1;
     } else {
+        if (argc > 0) {
+            warnx("invalid data operand: %s", argv[0]);
+            usage();
+        }
+
         format_string = formats[format];
     }
 

@@ -625,6 +625,8 @@ static void e1000_shutdown(struct pci_device* pci_dev) {
     pmm_free(device->tx_buf_paddr, DIV_CEIL(NUM_TX_DESCRIPTORS * BUFFER_SIZE, PAGE_SIZE_4KB));
 
     kfree(device->tx_queue_waiters);
+
+    kfree(device->netif);
     kfree(device);
 }
 

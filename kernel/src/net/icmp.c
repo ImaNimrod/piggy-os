@@ -13,6 +13,8 @@ struct icmp_echo_request {
     uint8_t data[];
 } __attribute__((packed));
 
+static_assert(sizeof(struct icmp_echo_request) == 8);
+
 void icmp_handle(ipv4_address_t source, const void* buf, uint16_t len) {
     if (unlikely(len < sizeof(struct icmp_echo_request))) {
         return;

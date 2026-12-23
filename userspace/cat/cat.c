@@ -11,7 +11,7 @@
 static char* buf;
 
 static size_t line_number;
-static bool line_start;
+static bool line_start = true;
 
 static bool number = false;
 static bool number_nonblank = false;

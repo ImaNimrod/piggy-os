@@ -53,7 +53,7 @@ static struct slab* alloc_slab(struct slab_cache* cache) {
     new_slab->available_objects = OBJECTS_PER_SLAB;
     new_slab->total_objects = OBJECTS_PER_SLAB;
 
-    new_slab->buffer = (void*) ALIGN_UP((uintptr_t)new_slab + sizeof(struct slab), 8);
+    new_slab->buffer = (void*) ALIGN_UP((uintptr_t)new_slab + sizeof(struct slab), 16);
     new_slab->cache = cache;
 
     if (cache->empty_slabs) {
@@ -110,7 +110,12 @@ static bool slab_free_object(struct slab* slab, void* object) {
         uintptr_t end = start + slab->cache->object_size * slab->total_objects;
 
         if ((uintptr_t)object >= start && (uintptr_t)object < end) {
-            size_t index = ((uintptr_t) object - start) / slab->cache->object_size;
+            size_t offset = (uintptr_t)object - start;
+            if (offset % slab->cache->object_size != 0) {
+                break;
+            }
+
+            size_t index = offset / slab->cache->object_size;
 
             size_t word = index >> 6;
             uint64_t mask = 1ULL << (index & 63);
@@ -146,7 +151,16 @@ struct slab_cache* slab_cache_create(const char* name, size_t object_size) {
         return NULL;
     }
 
+    if (object_size == 0 || object_size > SIZE_MAX - 15) {
+        slab_cache_free(&cache_cache, new_cache);
+        return NULL;
+    }
+    object_size = ALIGN_UP(object_size, 16);
+
     strncpy(new_cache->name, name, CACHE_NAME_MAX_LEN - 1);
+    new_cache->name[CACHE_NAME_MAX_LEN - 1] = '\0';
+
+    new_cache->object_size = object_size;
     new_cache->object_size = object_size;
     new_cache->pages_per_slab = DIV_CEIL(object_size * OBJECTS_PER_SLAB + sizeof(struct slab) + OBJECTS_PER_SLAB, PAGE_SIZE_4KB);
 
@@ -160,25 +174,27 @@ struct slab_cache* slab_cache_create(const char* name, size_t object_size) {
 void slab_cache_destroy(struct slab_cache* cache) {
     spinlock_acquire(&cache->lock);
 
-    struct slab* iter = cache->partial_slabs;
-    while (iter) {
-        struct slab* next = iter->next;
+    struct slab* lists[] = {
+        cache->empty_slabs,
+        cache->partial_slabs,
+        cache->full_slabs,
+    };
 
-        pmm_free((uintptr_t) iter - HIGH_VMA, cache->pages_per_slab);
+    cache->empty_slabs = NULL;
+    cache->partial_slabs = NULL;
+    cache->full_slabs = NULL;
 
-        iter = next;
-    }
-
-    iter = cache->full_slabs;
-    while (iter) {
-        struct slab* next = iter->next;
-
-        pmm_free((uintptr_t) iter - HIGH_VMA, cache->pages_per_slab);
-
-        iter = next;
+    for (size_t i = 0; i < SIZEOF_ARRAY(lists); i++) {
+        struct slab* iter = lists[i];
+        while (iter) {
+            struct slab* next = iter->next;
+            pmm_free((uintptr_t) iter - HIGH_VMA, cache->pages_per_slab);
+            iter = next;
+        }
     }
 
     spinlock_release(&cache->lock);
+    slab_cache_free(&cache_cache, cache);
 }
 
 void* slab_cache_alloc(struct slab_cache* cache) {
@@ -237,8 +253,8 @@ bool slab_cache_free(struct slab_cache* cache, void* object) {
 
 void slab_init(void) {
     strncpy(cache_cache.name, "struct slab_cache cache", CACHE_NAME_MAX_LEN - 1);
-    cache_cache.object_size = sizeof(struct slab_cache);
-    cache_cache.pages_per_slab = DIV_CEIL(sizeof(struct slab_cache) * OBJECTS_PER_SLAB + sizeof(struct slab) + OBJECTS_PER_SLAB, PAGE_SIZE_4KB);
+    cache_cache.object_size = ALIGN_UP(sizeof(struct slab_cache), 16);
+    cache_cache.pages_per_slab = DIV_CEIL(cache_cache.object_size * OBJECTS_PER_SLAB + sizeof(struct slab) + OBJECTS_PER_SLAB, PAGE_SIZE_4KB);
 
     spinlock_init(&cache_cache.lock);
 
@@ -318,40 +334,57 @@ void* krealloc(void* ptr, size_t size) {
         }
     }
 
+    size_t old_size = 0;
+
     for (size_t i = 0; i < SIZEOF_ARRAY(kmalloc_caches); i++) {
         struct slab_cache* cache = kmalloc_caches[i];
         spinlock_acquire(&cache->lock);
 
-        struct slab* iter = cache->partial_slabs;
-        while (iter) {
-            if ((uintptr_t) iter->buffer <= (uintptr_t) ptr && ((uintptr_t) iter->buffer + cache->object_size * iter->total_objects) > (uintptr_t) ptr) {
-                if (cache->object_size >= size) {
-                    spinlock_release(&cache->lock);
-                    return ptr;
-                }
-            }
-            iter = iter->next;
-        }
+        struct slab* lists[] = { cache->partial_slabs, cache->full_slabs };
 
-        iter = cache->full_slabs;
-        while (iter) {
-            if ((uintptr_t) iter->buffer <= (uintptr_t) ptr && ((uintptr_t) iter->buffer + cache->object_size * iter->total_objects) > (uintptr_t) ptr) {
-                if (cache->object_size >= size) {
-                    spinlock_release(&cache->lock);
-                    return ptr;
+        for (size_t j = 0; j < SIZEOF_ARRAY(lists) && old_size == 0; j++) {
+            for (struct slab* iter = lists[j]; iter; iter = iter->next) {
+                uintptr_t start = (uintptr_t)iter->buffer;
+                uintptr_t address = (uintptr_t)ptr;
+                size_t span = cache->object_size * iter->total_objects;
+                if (address < start || address >= start + span) {
+                    continue;
                 }
+
+                size_t offset = address - start;
+                if (offset % cache->object_size != 0) {
+                    continue;
+                }
+
+                size_t index = offset / cache->object_size;
+                if (iter->bitmap[index >> 6] & (1ULL << (index & 63))) {
+                    old_size = cache->object_size;
+                }
+                break;
             }
-            iter = iter->next;
         }
 
         spinlock_release(&cache->lock);
+
+        if (old_size != 0) {
+            break;
+        }
+    }
+
+    if (old_size == 0) {
+        return NULL;
+    }
+
+    if (old_size >= size) {
+        return ptr;
     }
 
     void* new_ptr = kmalloc(size);
-    if (new_ptr) {
-        memcpy(new_ptr, ptr, size);
+    if (!new_ptr) {
+        return NULL;
     }
 
+    memcpy(new_ptr, ptr, old_size);
     kfree(ptr);
     return new_ptr;
 }

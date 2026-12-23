@@ -65,7 +65,9 @@ void motion_left(struct editor_state* state) {
 }
 
 void motion_right(struct editor_state* state) {
-    if (state->cursor.x < state->rows[state->cursor.y].length - (state->mode == MODE_INSERT ? 0 : 1)) {
+    size_t length = state->rows[state->cursor.y].length;
+    size_t limit = state->mode == MODE_INSERT ? length : (length ? length - 1 : 0);
+    if (state->cursor.x < limit) {
         state->cursor.x++;
     }
 }
@@ -249,13 +251,8 @@ bool motion_to_range(struct editor_state* state, enum motion motion, struct rang
             range->end_x = row->length;
             return true;
         case MOTION_LINE_END:
-            range->start_x = state->cursor.x;
-
-            if (row->length == 0) {
-                range->end_x = 0;
-            } else {
-                range->end_x = row->length - 1;
-            }
+            range->end_x = row->length;
+            range->start_x = cx;
             return true;
         case MOTION_WORDB: {
             if (cx == 0) {

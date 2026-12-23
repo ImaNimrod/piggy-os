@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <err.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -50,49 +51,86 @@ static inline bool is_valid_variable(char* s) {
 }
 
 static int builtin_cd(int argc, char* argv[]) {
-    (void) argc;
-
-    const char* arg = argv[1];
-    const char* path;
-
-    char buf[PATH_MAX];
-
-    if (!arg) {
-        path = getenv("HOME");
-        if (!path) {
-            warnx("$HOME not set");
-            return EXIT_FAILURE;
-        }
-    } else if (arg[0] == '~') {
-        const char* home = getenv("HOME");
-        if (!home) {
-            warnx("$HOME not set");
-            return EXIT_FAILURE;
-        }
-
-        if (arg[1] == '\0') {
-            path = home;
-        } else if (arg[1] == '/') {
-            snprintf(buf, sizeof(buf), "%s%s", home, arg + 1);
-            path = buf;
-        } else {
-            path = arg;
-        }
-    } else {
-        path = arg;
-    }
-
-    if (chdir(path) < 0) {
-        warn(path);
+    if (argc > 2) {
+        warnx("cd: too many arguments");
         return EXIT_FAILURE;
     }
 
-    pwd = getcwd(NULL, 0);
-    if (pwd) {
-        setenv("PWD", pwd, 1);
+    const char* path = NULL;
+    bool print_path = false;
+    char* expanded_path = NULL;
+
+    if (argc == 1 || strcmp(argv[1], "~") == 0) {
+        path = getenv("HOME");
+        if (!path || !*path) {
+            warnx("$HOME not set");
+            return EXIT_FAILURE;
+        }
+    } else if (strcmp(argv[1], "-") == 0) {
+        path = getenv("OLDPWD");
+        if (!path || !*path) {
+            warnx("cd: OLDPWD not set");
+            return EXIT_FAILURE;
+        }
+        print_path = true;
+    } else if (argv[1][0] == '~' && argv[1][1] == '/') {
+        const char* home = getenv("HOME");
+        if (!home || !*home) {
+            warnx("$HOME not set");
+            return EXIT_FAILURE;
+        }
+
+        if (asprintf(&expanded_path, "%s%s", home, argv[1] + 1) < 0) {
+            err(EXIT_FAILURE, "asprintf");
+        }
+
+        path = expanded_path;
+    } else {
+        path = argv[1];
     }
 
-    return EXIT_SUCCESS;
+    char* old_pwd = getcwd(NULL, 0);
+    if (!old_pwd) {
+        warn("getcwd");
+        free(expanded_path);
+        return EXIT_FAILURE;
+    }
+
+    if (chdir(path) < 0) {
+        warn("%s", path);
+        free(old_pwd);
+        free(expanded_path);
+        return EXIT_FAILURE;
+    }
+
+    char* new_pwd = getcwd(NULL, 0);
+    if (!new_pwd) {
+        warn("getcwd");
+        free(old_pwd);
+        free(expanded_path);
+        return EXIT_FAILURE;
+    }
+
+    int ret = EXIT_SUCCESS;
+    if (setenv("OLDPWD", old_pwd, 1) < 0) {
+        warn("setenv(OLDPWD)");
+        ret = EXIT_FAILURE;
+    }
+    if (setenv("PWD", new_pwd, 1) < 0) {
+        warn("setenv(PWD)");
+        ret = EXIT_FAILURE;
+    }
+
+    free(pwd);
+    pwd = new_pwd;
+
+    if (print_path) {
+        puts(pwd);
+    }
+
+    free(old_pwd);
+    free(expanded_path);
+    return ret;
 }
 
 static int builtin_echo(int argc, char* argv[]) {
@@ -133,9 +171,26 @@ static int builtin_exec(int argc, char* argv[]) {
 }
 
 static int builtin_exit(int argc, char* argv[]) {
-    (void) argc;
-    (void) argv;
-    exit(last_status);
+    if (argc > 2) {
+        warnx("exit: too many arguments");
+        return EXIT_FAILURE;
+    }
+
+    if (argc == 1) {
+        exit(last_status);
+    }
+
+    char* end_ptr;
+
+    errno = 0;
+
+    long status = strtol(argv[1], &end_ptr, 10);
+    if (errno != 0 || end_ptr == argv[1] || *end_ptr) {
+        warnx("exit: %s: numeric argument required", argv[1]);
+        exit(2);
+    }
+
+    exit((unsigned char) status);
 }
 
 static int builtin_export(int argc, char* argv[]) {
@@ -148,20 +203,22 @@ static int builtin_export(int argc, char* argv[]) {
     }
 
     for (int i = 1; i < argc; i++) {
-        char* eq = strchr(argv[i], '=');
-
         if (!is_valid_variable(argv[i])) {
             fprintf(stderr, "export: invalid pattern `%s`\n", argv[i]);
             continue;
         }
 
+        char* eq = strchr(argv[i], '=');
         if (eq) {
             *eq = '\0';
             setenv(argv[i], eq + 1, 1);
             *eq = '=';
         } else {
             if (!getenv(argv[i])) {
-                setenv(argv[i], "", 0);
+                if (setenv(argv[i], "", 0) < 0) {
+                    warn("setenv(%s)", argv[i]);
+                    return EXIT_FAILURE;
+                }
             }
         }
     }
@@ -209,7 +266,7 @@ static int builtin_pwd(int argc, char* argv[]) {
 }
 
 static int builtin_unset(int argc, char* argv[]) {
-    if (argc < 1) {
+    if (argc < 2) {
         warnx("unset: missing operand");
         return EXIT_FAILURE;
     }

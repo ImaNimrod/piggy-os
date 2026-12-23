@@ -10,6 +10,10 @@ mac_address_t BROADCAST_MAC = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 void eth_handle(struct netif* netif, const void* buf, size_t len) {
     const struct eth_header* header = buf;
 
+    if (unlikely(len < sizeof(struct eth_header))) {
+        return;
+    }
+
     switch (ntohs(header->ethertype)) {
         case ETHERTYPE_ARP:
             arp_handle(netif, (void*) (header + 1), len - sizeof(struct eth_header));

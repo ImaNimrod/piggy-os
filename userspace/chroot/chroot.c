@@ -16,6 +16,11 @@ int main(int argc, char* argv[]) {
     argc -= optind;
     argv += optind;
 
+    if (argc < 1) {
+        warnx("missing operand");
+        usage();
+    }
+
     const char* new_root = argv[0];
     if (chroot(new_root) < 0) {
         err(EXIT_FAILURE, "cannot change root to '%s'", new_root);
@@ -24,7 +29,7 @@ int main(int argc, char* argv[]) {
         err(EXIT_FAILURE, "failed to chdir to new root directory");
     }
 
-    if (argv[1]) {
+    if (argc >= 2) {
         execvp(argv[1], &argv[1]);
         err(EXIT_FAILURE, "%s", argv[1]);
     }

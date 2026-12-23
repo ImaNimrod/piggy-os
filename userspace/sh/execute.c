@@ -2,6 +2,7 @@
 
 #include <err.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,9 @@
 struct command {
     char** argv;
     size_t argc;
+    char* input_path;
+    char* output_path;
+    bool append_output;
 };
 
 struct pipeline {
@@ -23,24 +27,96 @@ struct pipeline {
     size_t count;
 };
 
-static int execute(int argc, char** argv);
+static int execute(struct command* command);
 static int execute_builtin(int argc, char** argv);
 static int execute_pipeline(struct pipeline* pipeline);
 static void free_pipeline(struct pipeline* pipeline);
+static bool is_builtin(const char* name);
 static int parse_pipeline(struct token* tokens, size_t token_count, struct pipeline* pipeline);
-static int run_program(char** argv);
+static int run_program(struct command* command);
 
-static int execute(int argc, char** argv) {
-    if (argc == 0) {
+static int apply_redirections(const struct command* command) {
+    if (command->input_path) {
+        int fd = open(command->input_path, O_RDONLY);
+        if (fd < 0) {
+            warn("%s", command->input_path);
+            return -1;
+        }
+
+        if (dup2(fd, STDIN_FILENO) < 0) {
+            warn("dup2");
+            close(fd);
+            return -1;
+        }
+
+        close(fd);
+    }
+
+    if (command->output_path) {
+        int flags = O_WRONLY | O_CREAT | (command->append_output ? O_APPEND : O_TRUNC);
+
+        int fd = open(command->output_path, flags, 0666);
+        if (fd < 0) {
+            warn("%s", command->output_path);
+            return -1;
+        }
+
+        if (dup2(fd, STDOUT_FILENO) < 0) {
+            warn("dup2");
+            close(fd);
+            return -1;
+        }
+
+        close(fd);
+    }
+
+    return 0;
+}
+
+static int execute(struct command* command) {
+    if (command->argc == 0) {
         return EXIT_SUCCESS;
     }
 
-    int builtin = execute_builtin(argc, argv);
-    if (builtin >= 0) {
-        return builtin;
+    if (is_builtin(command->argv[0])) {
+        if (!(command->input_path || command->output_path)) {
+            return execute_builtin(command->argc, command->argv);
+        }
+
+        int saved_stdin = dup(STDIN_FILENO);
+        int saved_stdout = dup(STDOUT_FILENO);
+        if (saved_stdin < 0 || saved_stdout < 0) {
+            warn("dup");
+            if (saved_stdin >= 0) {
+                close(saved_stdin);
+            }
+            if (saved_stdout >= 0) {
+                close(saved_stdout);
+            }
+            return EXIT_FAILURE;
+        }
+
+        int status = EXIT_FAILURE;
+        if (apply_redirections(command) == 0) {
+            status = execute_builtin(command->argc, command->argv);
+        }
+
+        if (fflush(stdout) == EOF) {
+            warn("fflush");
+            status = EXIT_FAILURE;
+        }
+
+        if (dup2(saved_stdin, STDIN_FILENO) < 0 || dup2(saved_stdout, STDOUT_FILENO) < 0) {
+            warn("dup2");
+            status = EXIT_FAILURE;
+        }
+
+        close(saved_stdin);
+        close(saved_stdout);
+        return status;
     }
 
-    return run_program(argv);
+    return run_program(command);
 }
 
 static int execute_builtin(int argc, char** argv) {
@@ -65,7 +141,7 @@ static int execute_pipeline(struct pipeline* pipeline) {
     }
 
     if (count == 1) {
-        return execute(pipeline->commands[0].argc, pipeline->commands[0].argv);
+        return execute(&pipeline->commands[0]);
     }
 
     int (*pipes)[2] = NULL;
@@ -144,6 +220,10 @@ static int execute_pipeline(struct pipeline* pipeline) {
                 close(pipes[j][1]);
             }
 
+            if (apply_redirections(&pipeline->commands[i]) < 0) {
+                _Exit(126);
+            }
+
             if (is_interactive) {
                 close(pgid_pipe[1]);
 
@@ -159,6 +239,11 @@ static int execute_pipeline(struct pipeline* pipeline) {
                 if (n != 0) {
                     _Exit(126);
                 }
+            }
+
+            int builtin = execute_builtin(pipeline->commands[i].argc, pipeline->commands[i].argv);
+            if (builtin >= 0) {
+                _Exit(builtin);
             }
 
             execvp(pipeline->commands[i].argv[0], pipeline->commands[i].argv);
@@ -344,6 +429,16 @@ static void free_pipeline(struct pipeline* pipeline) {
     free(pipeline->commands);
 }
 
+static bool is_builtin(const char* name) {
+    for (size_t i = 0; BUILTINS[i].name; i++) {
+        if (strcmp(name, BUILTINS[i].name) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static int parse_pipeline(struct token* tokens, size_t token_count, struct pipeline* pipeline) {
     memset(pipeline, 0, sizeof(*pipeline));
 
@@ -383,16 +478,43 @@ static int parse_pipeline(struct token* tokens, size_t token_count, struct pipel
         }
 
         struct command* command = &pipeline->commands[pipeline->count++];
-        command->argc = i - command_start;
+        memset(command, 0, sizeof(struct command));
 
-        command->argv = malloc((command->argc + 1) * sizeof(char*));
+        size_t token_span = i - command_start;
+
+        command->argv = malloc((token_span + 1) * sizeof(char*));
         if (!command->argv) {
             free_pipeline(pipeline);
             return -1;
         }
 
-        for (size_t j = 0; j < command->argc; j++) {
-            command->argv[j] = tokens[command_start + j].text;
+        for (size_t j = command_start; j < i; j++) {
+            enum token_type type = tokens[j].type;
+
+            if (type == TOKEN_REDIRECT_IN || type == TOKEN_REDIRECT_OUT || type == TOKEN_REDIRECT_APPEND) {
+                if (j + 1 >= i || tokens[j + 1].type != TOKEN_WORD) {
+                    warnx("redirection requires a filename");
+                    free_pipeline(pipeline);
+                    return -1;
+                }
+
+                if (type == TOKEN_REDIRECT_IN) {
+                    command->input_path = tokens[++j].text;
+                } else {
+                    command->output_path = tokens[++j].text;
+                    command->append_output = type == TOKEN_REDIRECT_APPEND;
+                }
+
+                continue;
+            }
+
+            command->argv[command->argc++] = tokens[j].text;
+        }
+
+        if (command->argc == 0) {
+            warnx("empty command in pipeline");
+            free_pipeline(pipeline);
+            return -1;
         }
 
         command->argv[command->argc] = NULL;
@@ -403,7 +525,7 @@ static int parse_pipeline(struct token* tokens, size_t token_count, struct pipel
     return 0;
 }
 
-static int run_program(char** argv) {
+static int run_program(struct command* command) {
     pid_t pid = fork();
     if (pid < 0) {
         warn("fork");
@@ -421,7 +543,11 @@ static int run_program(char** argv) {
         signal(SIGTTIN, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
 
-        execvp(argv[0], argv);
+        if (apply_redirections(command) < 0) {
+            _Exit(126);
+        }
+
+        execvp(command->argv[0], command->argv);
         err(EXIT_FAILURE, "execvp");
     }
 

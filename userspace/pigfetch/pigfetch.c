@@ -39,6 +39,13 @@ static const char* logo[] = {
 };
 
 static void get_cpu_name(char* buf, size_t len) {
+    if (len < 49) {
+        if (len > 0) {
+            snprintf(buf, len, "Unknown");
+        }
+        return;
+    }
+
     uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
 
     if (!__get_cpuid(0x80000002, &eax, &ebx, &ecx, &edx)) {
@@ -68,6 +75,7 @@ static void get_cpu_name(char* buf, size_t len) {
     ((uint32_t*) buf)[10] = ecx;
     ((uint32_t*) buf)[11] = edx;
 
+    buf[48] = '\0';
     return;
 
 error:
@@ -85,7 +93,7 @@ int main(void) {
     snprintf(line2, sizeof(line2), "\033[1;34mHost\033[0m: %s", info.hostname);
     snprintf(line3, sizeof(line3), "\033[1;34mKernel\033[0m: %s (%s)", info.release, info.version);
 
-    char cpu[48];
+    char cpu[49];
     get_cpu_name(cpu, sizeof(cpu));
 
     char line4[64];

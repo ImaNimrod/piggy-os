@@ -63,6 +63,10 @@ static void free_unmapped_ranges(struct vmm_context* context) {
             range->next->prev = range->prev;
         }
 
+        if (range->node) {
+            VFS_NODE_UNREF(range->node);
+        }
+
         slab_cache_free(vmm_range_cache, range);
         range = next;
     }
@@ -177,7 +181,8 @@ static struct vmm_range* try_combine_ranges(struct vmm_range* range) {
     if (range->prev) {
         struct vmm_range* prev = range->prev;
 
-        if ((prev->base + prev->size) == range->base && prev->flags == range->flags && prev->prot == range->prot) {
+        if ((prev->base + prev->size) == range->base && prev->flags == range->flags && prev->prot == range->prot &&
+            prev->node == range->node && (!range->node || (off_t) (prev->offset + prev->size) == range->offset)) {
             prev->size += range->size;
             prev->next = range->next;
 
@@ -185,6 +190,9 @@ static struct vmm_range* try_combine_ranges(struct vmm_range* range) {
                 range->next->prev = prev;
             }
 
+            if (range->node) {
+                VFS_NODE_UNREF(range->node);
+            }
             slab_cache_free(vmm_range_cache, range);
 
             range = prev;
@@ -194,7 +202,8 @@ static struct vmm_range* try_combine_ranges(struct vmm_range* range) {
     if (range->next) {
         struct vmm_range* next = range->next;
 
-        if ((range->base + range->size) == next->base && range->flags == next->flags && range->prot == next->prot) {
+        if ((range->base + range->size) == next->base && range->flags == next->flags && range->prot == next->prot &&
+            range->node == next->node && (!range->node || (off_t) (range->offset + range->size) == next->offset)) {
             range->size += next->size;
             range->next = next->next;
 
@@ -202,6 +211,9 @@ static struct vmm_range* try_combine_ranges(struct vmm_range* range) {
                 next->next->prev = range;
             }
 
+            if (next->node) {
+                VFS_NODE_UNREF(next->node);
+            }
             slab_cache_free(vmm_range_cache, next);
         }
     }
@@ -245,6 +257,10 @@ static bool update_range(struct vmm_context* context, uintptr_t address, size_t 
 
             right->base = top;
             right->size = range_top - top;
+            right->offset += top - range->base;
+            if (right->node) {
+                VFS_NODE_REF(right->node);
+            }
 
             insert_range_after(range, right);
             try_combine_ranges(right);
@@ -258,7 +274,11 @@ static bool update_range(struct vmm_context* context, uintptr_t address, size_t 
 
             middle->base = address;
             middle->size = size;
+            middle->offset += address - range->base;
             middle->prot = new_prot;
+            if (middle->node) {
+                VFS_NODE_REF(middle->node);
+            }
             if (mark_unmap) {
                 middle->flags |= MAP_UNMAP;
             }
@@ -283,6 +303,9 @@ static bool update_range(struct vmm_context* context, uintptr_t address, size_t 
 
             new->base = range->base;
             new->size = delta;
+            if (new->node) {
+                VFS_NODE_REF(new->node);
+            }
             new->prot = new_prot;
             if (mark_unmap) {
                 new->flags |= MAP_UNMAP;
@@ -303,6 +326,7 @@ static bool update_range(struct vmm_context* context, uintptr_t address, size_t 
 
             range->base = top;
             range->size -= delta;
+            range->offset += delta;
             return true;
         }
 
@@ -325,6 +349,10 @@ static bool update_range(struct vmm_context* context, uintptr_t address, size_t 
 
             new->base = address;
             new->size = delta;
+            new->offset += address - range->base;
+            if (new->node) {
+                VFS_NODE_REF(new->node);
+            }
             new->prot = new_prot;
             if (mark_unmap) {
                 new->flags |= MAP_UNMAP;
@@ -386,6 +414,9 @@ void vmm_context_destroy(struct vmm_context* context) {
             }
         }
 
+        if (range->node) {
+            VFS_NODE_UNREF(range->node);
+        }
         slab_cache_free(vmm_range_cache, range);
         range = next;
     }
@@ -411,6 +442,9 @@ struct vmm_context* vmm_context_fork(struct vmm_context* old_context) {
         }
         memcpy(new_range, range, sizeof(struct vmm_range));
         new_range->prev = new_range->next = NULL;
+        if (new_range->node) {
+            VFS_NODE_REF(new_range->node);
+        }
 
         page_size_t unused;
         for (size_t i = 0; i < new_range->size; i += PAGE_SIZE_4KB) {
@@ -440,6 +474,10 @@ error:
 }
 
 void* vmm_map(struct vmm_context* context, uintptr_t address, size_t size, int prot, int flags, struct vfs_node* node, off_t offset, uintptr_t paddr) {
+    if ((flags & MAP_SHARED) && !node) {
+        return NULL;
+    }
+
     mutex_acquire(&context->mutex);
 
     void* ret = NULL;
@@ -456,6 +494,7 @@ void* vmm_map(struct vmm_context* context, uintptr_t address, size_t size, int p
         range->prot = prot;
 
         if (!update_range(context, address, size, 0, true)) {
+            slab_cache_free(vmm_range_cache, range);
             goto end;
         }
         pagemap_invalidate(address, size);
@@ -542,9 +581,8 @@ bool vmm_page_fault_handler(uintptr_t fault_addr, uint64_t error_code) {
 
     struct vmm_range* range = get_range(context, fault_addr);
 
-    mutex_release(&context->mutex);
-
     if (unlikely(!range)) {
+        mutex_release(&context->mutex);
         return false;
     }
 
@@ -556,6 +594,7 @@ bool vmm_page_fault_handler(uintptr_t fault_addr, uint64_t error_code) {
         range->node->ops->unlock(range->node);
     }
 
+    mutex_release(&context->mutex);
     return true;
 }
 

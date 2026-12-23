@@ -103,6 +103,25 @@ static int gz_skip(pdgzip_t* gz, size_t count) {
     return 0;
 }
 
+static bool validate_checksum(const struct tar_header* header) {
+    uint64_t expected = oct2int(header->checksum, sizeof(header->checksum));
+
+    const uint8_t* bytes = (const uint8_t*) header;
+    uint64_t checksum = 0;
+
+    size_t offset = offsetof(struct tar_header, checksum);
+
+    for (size_t i = 0; i < sizeof(struct tar_header); i++) {
+        if (i >= offset && i < offset + sizeof(header->checksum)) {
+            checksum += ' ';
+        } else {
+            checksum += bytes[i];
+        }
+    }
+
+    return checksum == expected;
+}
+
 void initrd_unpack(struct limine_file* initrd_module) {
     klog("[initrd] unpacking initial ramdisk at 0x%lx (size: %zuMiB)\n",
             (uintptr_t) initrd_module->address, initrd_module->size >> 20);
@@ -154,6 +173,11 @@ void initrd_unpack(struct limine_file* initrd_module) {
 
         if (strncmp(header.magic, "ustar", 5) != 0) {
             klog("[initrd] invalid TAR header\n");
+            break;
+        }
+
+        if (!validate_checksum(&header)) {
+            klog("[initrd] TAR header checksum validation failed\n");
             break;
         }
 

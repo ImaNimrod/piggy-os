@@ -117,7 +117,7 @@ int tokenize(const char* line, struct token** out_tokens, int argc, char** argv)
             continue;
         }
 
-        if (!in_single_quote && !in_double_quote && c == '#') {
+        if (!in_single_quote && !in_double_quote && !word_started && c == '#') {
             break;
         }
 
@@ -136,6 +136,34 @@ int tokenize(const char* line, struct token** out_tokens, int argc, char** argv)
             }
 
             p++;
+            continue;
+        }
+
+        if (!in_single_quote && !in_double_quote && (c == '<' || c == '>')) {
+            if (word_started) {
+                if (word_emit(&tokens, &count, &capacity, &word, &word_length, &word_capacity) < 0) {
+                    goto error;
+                }
+
+                word_started = false;
+            }
+
+            enum token_type type;
+            if (c == '<') {
+                type = TOKEN_REDIRECT_IN;
+                p++;
+            } else if (p[1] == '>') {
+                type = TOKEN_REDIRECT_APPEND;
+                p += 2;
+            } else {
+                type = TOKEN_REDIRECT_OUT;
+                p++;
+            }
+
+            if (token_push(&tokens, &count, &capacity, type, NULL) < 0) {
+                goto error;
+            }
+
             continue;
         }
 
@@ -204,20 +232,20 @@ int tokenize(const char* line, struct token** out_tokens, int argc, char** argv)
 
             word_started = true;
 
-            if (word_emit(&tokens, &count, &capacity, &word,
-                          &word_length, &word_capacity) < 0) {
+            if (word_emit(&tokens, &count, &capacity, &word, &word_length, &word_capacity) < 0) {
                 goto error;
             }
 
             for (int i = 1; i < argc - 1; i++) {
-                if (token_push(&tokens, &count, &capacity,
-                               TOKEN_WORD, argv[i]) < 0) {
+                if (token_push(&tokens, &count, &capacity, TOKEN_WORD, argv[i]) < 0) {
                     goto error;
                 }
             }
 
-            if (word_append(&word, &word_length, &word_capacity,
-                            argv[argc - 1]) < 0) {
+            if (argc > 1) {
+                if (word_append(&word, &word_length, &word_capacity, argv[argc - 1]) < 0) {
+                    goto error;
+                }
                 goto error;
             }
 
@@ -256,8 +284,7 @@ int tokenize(const char* line, struct token** out_tokens, int argc, char** argv)
     }
 
     if (word_started) {
-        if (word_emit(&tokens, &count, &capacity, &word,
-                      &word_length, &word_capacity) < 0) {
+        if (word_emit(&tokens, &count, &capacity, &word, &word_length, &word_capacity) < 0) {
             goto error;
         }
     }

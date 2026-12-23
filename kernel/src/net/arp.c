@@ -25,12 +25,16 @@ struct arp_header {
     uint8_t data[];
 } __attribute__((packed));
 
+static_assert(sizeof(struct arp_header) == 8);
+
 struct arp_data_ipv4 {
     mac_address_t smac;
     ipv4_address_t sip;
     mac_address_t dmac;
     ipv4_address_t dip;
 } __attribute__((packed));
+
+static_assert(sizeof(struct arp_data_ipv4) == 20);
 
 struct arp_key {
     struct netif* netif;

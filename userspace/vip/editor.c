@@ -170,16 +170,22 @@ bool editor_save(struct editor_state* state) {
 
     FILE* fp = fopen(state->filename, "w");
     if (!fp) {
-        return -1;
+        return false;
     }
+
+    bool ret = true;
 
     for (size_t i = 0; i < state->row_count; i++) {
-        fputs(state->rows[i].buf, fp);
-        fputc('\n', fp);
+        if (fputs(state->rows[i].buf, fp) == EOF || fputc('\n', fp) == EOF) {
+            ret = false;
+            break;
+        }
     }
 
-    fclose(fp);
-    return true;
+    if (fclose(fp) == EOF) {
+        ret = false;
+    }
+    return ret;
 }
 
 bool editor_delete_char(struct editor_state* state, bool after) {
@@ -270,7 +276,7 @@ bool editor_delete_range(struct editor_state* state, const struct range* range) 
     }
 
     struct row* row = &state->rows[range->y];
-    if (range->start_x > range->end_x) {
+    if (range->start_x > range->end_x || range->start_x > row->length) {
         return false;
     }
 
@@ -351,6 +357,7 @@ bool editor_insert_newline(struct editor_state* state) {
         return false;
     }
 
+    row = &state->rows[cy];
     free(row->buf);
     row->buf = left;
     row->length = cx;
@@ -366,7 +373,11 @@ bool editor_insert_row(struct editor_state* state, const struct row* row, size_t
         return false;
     }
 
-    state->rows = xrealloc(state->rows, (state->row_count + 1) * sizeof(struct row));
+    if (state->row_count == state->row_capacity) {
+        size_t new_capacity = state->row_capacity ? state->row_capacity * 2 : 16;
+        state->rows = xrealloc(state->rows, new_capacity * sizeof(struct row));
+        state->row_capacity = new_capacity;
+    }
 
     if (at != state->row_count) {
         memmove(&state->rows[at + 1], &state->rows[at], (state->row_count - at) * sizeof(struct row));
@@ -512,7 +523,7 @@ bool editor_search_backward(struct editor_state* state, const char* pattern, siz
         size_t found;
         if (find_in_row_backward(row, x, pattern, length, &found)) {
             state->cursor.y = y;
-            state->cursor.x = found + 1;
+            state->cursor.x = found;
             return true;
         }
 
@@ -542,7 +553,7 @@ bool editor_search_forward(struct editor_state* state, const char* pattern, size
         size_t found;
         if (find_in_row_forward(row, x, pattern, length, &found)) {
             state->cursor.y = y;
-            state->cursor.x = found + 1;
+            state->cursor.x = found;
             return true;
         }
 

@@ -137,6 +137,9 @@ int main(int argc, char* argv[]) {
 
     for (;;) {
         if (is_interactive) {
+            free(line_buf);
+            line_buf =  NULL;
+
             enable_raw_mode();
             nread = readline_interactive(&line_buf);
             disable_raw_mode();
@@ -159,5 +162,6 @@ int main(int argc, char* argv[]) {
         fclose(input);
     }
 
-    return EXIT_SUCCESS;
+    free(line_buf);
+    return last_status;
 }

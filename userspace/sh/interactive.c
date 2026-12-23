@@ -201,6 +201,20 @@ ssize_t readline_interactive(char** out) {
                         buf[0] = '\0';
                         *out = buf;
                         return 0;
+                    case CTRL('D'):
+                        if (len == 0) {
+                            free(buf);
+                            *out = NULL;
+                            return -1;
+                        }
+
+                        if (cursor < len) {
+                            memmove(buf + cursor, buf + cursor + 1,
+                                    len - cursor);
+                            len--;
+                            redraw(buf, len, cursor);
+                        }
+                        break;
                     case CTRL('L'):
                         write(STDOUT_FILENO, "\033[2J\033[H", 7);
                         redraw(buf, len, cursor);

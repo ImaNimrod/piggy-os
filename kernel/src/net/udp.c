@@ -14,7 +14,10 @@ struct udp_header {
     uint16_t destination;
     uint16_t length;
     uint16_t checksum;
+    uint8_t data[];
 } __attribute__((packed));
+
+static_assert(sizeof(struct udp_header) == 8);
 
 struct receive_data {
     ipv4_address_t addr;
@@ -353,7 +356,7 @@ static ssize_t udp_send(struct socket_node* node, const void* buf, size_t count,
     header->length = htons(total_count);
     header->checksum = 0;
 
-    if ((ret = USER_MEMCPY_MAYBE_FROM_USER((void*) (header + 1), buf, count)) < 0) {
+    if ((ret = USER_MEMCPY_MAYBE_FROM_USER(&header->data, buf, count)) < 0) {
         mutex_release(&socket->mutex);
         kfree(datagram);
         return ret;
@@ -492,6 +495,11 @@ void udp_handle(ipv4_address_t source, ipv4_address_t destination, const void* b
 
     struct udp_header* header = (void*) buf;
 
+    uint16_t udp_len = ntohs(header->length);
+    if (udp_len < sizeof(struct udp_header) || udp_len > len) {
+        return;
+    }
+
     if (header->checksum != 0) {
         uint16_t received = header->checksum;
 
@@ -524,7 +532,7 @@ void udp_handle(ipv4_address_t source, ipv4_address_t destination, const void* b
 
     mutex_release(&socket->mutex);
 
-    uint16_t data_len = ntohs(header->length) - sizeof(struct udp_header);
+    uint16_t data_len = udp_len - sizeof(struct udp_header);
 
     struct receive_data* data = kmalloc(sizeof(struct receive_data));
     if (unlikely(!data)) {
@@ -541,7 +549,7 @@ void udp_handle(ipv4_address_t source, ipv4_address_t destination, const void* b
         goto end;
     }
 
-    memcpy(data->buf, (void*) (header + 1), data_len);
+    memcpy(data->buf, &header->data, data_len);
 
     mutex_acquire(&socket->mutex);
 
@@ -576,7 +584,7 @@ int udp_socket_create(struct socket_node** ret) {
 }
 
 void udp_init(void) {
-    udp_port_map = kmallocz(65535 * sizeof(struct udp_socket*));
+    udp_port_map = kmallocz(65536 * sizeof(struct udp_socket*));
     if (unlikely(!udp_port_map)) {
         kpanic(NULL, false, "failed to create UDP port map");
     }

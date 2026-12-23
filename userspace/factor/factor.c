@@ -50,7 +50,7 @@ int main(int argc, char* argv[]) {
             errno = 0;
 
             number = strtoumax(argv[i], &end_ptr, 10);
-            if (errno != 0 || argv[i] == end_ptr || *end_ptr || number == 0) {
+            if (errno != 0 || end_ptr == argv[i] || *end_ptr || number == 0) {
                 warnx("'%s' is not a valid positive integer", argv[i]);
                 ret = EXIT_FAILURE;
             }

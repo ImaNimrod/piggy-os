@@ -3,7 +3,10 @@
 
 enum token_type {
     TOKEN_WORD,
-    TOKEN_PIPE
+    TOKEN_PIPE,
+    TOKEN_REDIRECT_IN,
+    TOKEN_REDIRECT_OUT,
+    TOKEN_REDIRECT_APPEND,
 };
 
 struct token {

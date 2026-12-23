@@ -498,14 +498,20 @@ static void signal_handler(int signum) {
 
 bool start_service(struct service* service) {
     if (service->log_fd < 0) {
-        char log_path[128];
-        snprintf(log_path, sizeof(log_path), "/var/log/%s.log", service->name);
-
-        service->log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND);
-        if (service->log_fd < 0) {
-            warn("open(%s)", log_path);
+        char* log_path;
+        if (asprintf(&log_path, "/var/log/%s.log", service->name) < 0) {
+            warn("asprintf");
             return false;
         }
+
+        service->log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        if (service->log_fd < 0) {
+            warn("open(%s)", log_path);
+            free(log_path);
+            return false;
+        }
+
+        free(log_path);
     }
 
     pid_t pid = fork();
